@@ -249,6 +249,42 @@ jobs:
             [ -f "$f" ] && tweaks="$tweaks $f"
           done
           cyan -i youtube.ipa -o ${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa -uwef $tweaks -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }}
+
+      # YouTubeProExtras: photo auto-save needs NSPhotoLibraryAddUsageDescription,
+      # otherwise requesting AddOnly access TCC-crashes. Add it if missing.
+      - name: Add photo library usage description
+        run: |
+          ipa="${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa"
+          python3 - "$ipa" <<'PYEOF'
+          import os, plistlib, shutil, sys, zipfile
+          src = sys.argv[1]; dst = src + ".tmp"
+          KEY = "NSPhotoLibraryAddUsageDescription"
+          MSG = "This lets YouTubePro save downloaded videos to your photo library."
+          zin = zipfile.ZipFile(src)
+          target = next((n for n in zin.namelist()
+                         if n.startswith("Payload/") and n.endswith(".app/Info.plist")
+                         and n.count("/") == 2), None)
+          assert target, "Info.plist not found"
+          info = plistlib.loads(zin.read(target))
+          if info.get(KEY):
+              print("usage description already present, skipping")
+              sys.exit(0)
+          info[KEY] = MSG
+          new_plist = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+          with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+              for item in zin.infolist():
+                  zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                  zi.compress_type = item.compress_type
+                  zi.external_attr = item.external_attr
+                  zi.create_system = item.create_system
+                  if item.filename == target:
+                      zout.writestr(zi, new_plist)
+                  else:
+                      with zin.open(item) as f, zout.open(zi, "w") as out:
+                          shutil.copyfileobj(f, out, 1024 * 1024)
+          os.replace(dst, src)
+          print("added", KEY, "to", target)
+          PYEOF
   
       - name: Prepare Releases Notes
         run: |
