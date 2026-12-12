@@ -30,8 +30,16 @@ static void YTPEApplyDefaults(void) {
     @try {
         NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kSuite];
         if (!defaults) return;
-        NSString *marker = @"__ytpe_defaults_v1";
-        if ([defaults boolForKey:marker]) return;
+        // Keys written by 1.0.0 that do not exist in YTLite 6.0 (verified
+        // against the shipped dylib): remove so they can never take effect.
+        for (NSString *stale in @[@"oldYTUI", @"extraSpeedOptions", @"downloadManager"]) {
+            [defaults removeObjectForKey:stale];
+        }
+        NSString *marker = @"__ytpe_defaults_v2";
+        if ([defaults boolForKey:marker]) {
+            [defaults synchronize];
+            return;
+        }
         NSDictionary *values = @{
             @"activeTabs": @[@"FEwhat_to_watch", @"FEshorts", @"FEuploads", @"FEsubscriptions", @"FElibrary"],
             @"adjustByFinger": @NO,
@@ -69,10 +77,6 @@ static void YTPEApplyDefaults(void) {
             @"wiFiQualityIndex": @1,
             @"ytlMuteButton": @YES,
             @"ytlSleepTimerIndex": @3,
-            // Extras: old tab UI, extended speed menu, download manager
-            @"oldYTUI": @YES,
-            @"extraSpeedOptions": @YES,
-            @"downloadManager": @YES,
         };
         for (NSString *key in values) {
             if ([defaults objectForKey:key] == nil) {
@@ -85,27 +89,21 @@ static void YTPEApplyDefaults(void) {
     } @catch (__unused NSException *e) {}
 }
 
-#pragma mark - Japanese settings strings
+#pragma mark - Japanese settings strings (YTLite bundle only)
 
 static NSString *(*orig_localizedString)(NSBundle *, SEL, NSString *, NSString *, NSString *);
 static NSString *ytpe_localizedString(NSBundle *self, SEL _cmd, NSString *key, NSString *value, NSString *table) {
     @try {
-        NSString *translated = YTPETranslations()[key];
-        if (translated) return YTPEReplaceDevName(translated);
+        // Only intercept YTLite's own bundle. Generic keys ("Account",
+        // "Search", ...) must never leak into YouTube's own bundles.
+        NSString *path = self.bundlePath;
+        if (path && [path containsString:@"YTLite.bundle"]) {
+            NSString *translated = YTPETranslations()[key];
+            if (translated) return YTPEReplaceDevName(translated);
+            return YTPEReplaceDevName(orig_localizedString(self, _cmd, key, value, table));
+        }
     } @catch (__unused NSException *e) {}
-    return YTPEReplaceDevName(orig_localizedString(self, _cmd, key, value, table));
-}
-
-#pragma mark - UILabel / UIButton developer name
-
-static void (*orig_labelSetText)(UILabel *, SEL, NSString *);
-static void ytpe_labelSetText(UILabel *self, SEL _cmd, NSString *text) {
-    orig_labelSetText(self, _cmd, YTPEReplaceDevName(text));
-}
-
-static void (*orig_buttonSetTitle)(UIButton *, SEL, NSString *, UIControlState);
-static void ytpe_buttonSetTitle(UIButton *self, SEL _cmd, NSString *title, UIControlState state) {
-    orig_buttonSetTitle(self, _cmd, YTPEReplaceDevName(title), state);
+    return orig_localizedString(self, _cmd, key, value, table);
 }
 
 #pragma mark - Premium promo hiding
@@ -125,26 +123,32 @@ static BOOL YTPEIsPremiumPromoText(NSString *text) {
 
 static void YTPEHidePromoContainer(UIView *view) {
     @try {
+        CGFloat maxHeight = UIScreen.mainScreen.bounds.size.height * 0.35;
         UIView *candidate = view;
         UIView *fallback = nil;
         for (int i = 0; i < 8 && candidate; i++) {
+            if ([candidate isKindOfClass:[UIWindow class]]) return;
             NSString *cls = NSStringFromClass([candidate class]);
-            if ([cls containsString:@"Promo"] || [cls containsString:@"Upsell"] ||
-                [cls containsString:@"Mealbar"] || [cls containsString:@"Banner"]) {
+            if (([cls containsString:@"Promo"] || [cls containsString:@"Upsell"] ||
+                 [cls containsString:@"Mealbar"] || [cls containsString:@"Banner"]) &&
+                candidate.bounds.size.height > 0 &&
+                candidate.bounds.size.height < maxHeight) {
                 candidate.hidden = YES;
                 return;
             }
             if (i == 2) fallback = candidate;
             candidate = candidate.superview;
         }
-        if (fallback && fallback.bounds.size.height < UIScreen.mainScreen.bounds.size.height * 0.4) {
+        if (fallback && fallback.bounds.size.height > 0 &&
+            fallback.bounds.size.height < maxHeight &&
+            ![fallback isKindOfClass:[UIWindow class]]) {
             fallback.hidden = YES;
         }
     } @catch (__unused NSException *e) {}
 }
 
 static void YTPEScanForPromos(UIView *view, int depth) {
-    if (!view || depth > 14) return;
+    if (!view || depth > 12 || view.hidden) return;
     @try {
         if ([view isKindOfClass:[UILabel class]]) {
             NSString *text = [(UILabel *)view text];
@@ -173,22 +177,17 @@ static void YTPESaveSeen(void) {
 }
 
 static void YTPESaveVideoToPhotos(NSURL *url, NSString *signature) {
-    void (^save)(void) = ^{
-        [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
-            [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:url];
-        } completionHandler:^(BOOL success, NSError *error) {
-            [YTPESeenFiles() addObject:signature];
-            YTPESaveSeen();
-        }];
-    };
+    // Never request authorization: the app has no
+    // NSPhotoLibraryAddUsageDescription, so requesting AddOnly access
+    // would TCC-crash. Only save when already authorized.
     PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
-    if (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited) {
-        save();
-    } else if (status == PHAuthorizationStatusNotDetermined) {
-        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus s) {
-            if (s == PHAuthorizationStatusAuthorized || s == PHAuthorizationStatusLimited) save();
-        }];
-    }
+    if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) return;
+    [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+        [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:url];
+    } completionHandler:^(BOOL success, NSError *error) {
+        [YTPESeenFiles() addObject:signature];
+        YTPESaveSeen();
+    }];
 }
 
 static void YTPEScanDownloads(void) {
@@ -233,29 +232,38 @@ static void YTPEScanDownloads(void) {
 
 #pragma mark - Floating tab bar -> old style
 
+%group YTPEFloatingBar
 %hook YTFloatingPivotBarView
 - (void)layoutSubviews {
     %orig;
     @try {
+        static BOOL adjusting = NO;
+        if (adjusting) return;
         UIView *bar = (UIView *)self;
+        UIView *superview = bar.superview;
+        if (!superview) return;
+        // Only restyle when hosted in a full-width container (the real
+        // tab bar), not in previews/cells.
+        CGFloat containerWidth = superview.bounds.size.width;
+        CGFloat screenWidth = UIScreen.mainScreen.bounds.size.width;
+        if (containerWidth < screenWidth * 0.9) return;
+        adjusting = YES;
         bar.layer.cornerRadius = 0;
         bar.clipsToBounds = YES;
         for (UIView *sub in bar.subviews) {
             sub.layer.cornerRadius = 0;
         }
-        UIView *superview = bar.superview;
-        if (superview) {
-            CGRect frame = bar.frame;
-            CGFloat width = superview.bounds.size.width;
-            CGFloat height = frame.size.height;
-            CGFloat y = superview.bounds.size.height - height;
-            if (fabs(frame.origin.x) > 0.5 || fabs(frame.size.width - width) > 0.5 ||
-                fabs(frame.origin.y - y) > 0.5) {
-                bar.frame = CGRectMake(0, y, width, height);
-            }
+        CGRect frame = bar.frame;
+        CGFloat height = frame.size.height;
+        CGFloat y = superview.bounds.size.height - height;
+        if (fabs(frame.origin.x) > 0.5 || fabs(frame.size.width - containerWidth) > 0.5 ||
+            fabs(frame.origin.y - y) > 0.5) {
+            bar.frame = CGRectMake(0, y, containerWidth, height);
         }
+        adjusting = NO;
     } @catch (__unused NSException *e) {}
 }
+%end
 %end
 
 #pragma mark - Playback speed 0.25x - 10x
@@ -278,7 +286,6 @@ static void YTPEAddSpeedOptions(id controller) {
         }
         NSMutableArray *copy = [options mutableCopy];
         for (float rate = 2.25f; rate <= 10.01f; rate += 0.25f) {
-            NSNumber *rateNum = @(rate);
             BOOL present = NO;
             for (NSNumber *e in existing) {
                 if (fabs(e.floatValue - rate) < 0.01f) { present = YES; break; }
@@ -290,7 +297,6 @@ static void YTPEAddSpeedOptions(id controller) {
                 option = ((id (*)(id, SEL, NSString *, float))objc_msgSend)([optionClass alloc], @selector(initWithTitle:rate:), title, rate);
             }
             if (option) [copy addObject:option];
-            (void)rateNum;
         }
         if (copy.count != options.count) {
             [controller setValue:[copy copy] forKey:@"_options"];
@@ -299,6 +305,7 @@ static void YTPEAddSpeedOptions(id controller) {
     } @catch (__unused NSException *e) {}
 }
 
+%group YTPEVarispeedA
 %hook YTVarispeedSwitchController
 - (void)setDelegate:(id)delegate {
     YTPEAddSpeedOptions(self);
@@ -309,7 +316,9 @@ static void YTPEAddSpeedOptions(id controller) {
     return %orig;
 }
 %end
+%end
 
+%group YTPEVarispeedB
 %hook YTVarispeedSwitchControllerImpl
 - (void)setDelegate:(id)delegate {
     YTPEAddSpeedOptions(self);
@@ -319,6 +328,7 @@ static void YTPEAddSpeedOptions(id controller) {
     YTPEAddSpeedOptions(self);
     return %orig;
 }
+%end
 %end
 
 #pragma mark - Constructor
@@ -332,19 +342,25 @@ static void YTPEAddSpeedOptions(id controller) {
             orig_localizedString = (void *)method_getImplementation(m1);
             method_setImplementation(m1, (IMP)ytpe_localizedString);
         }
-        Method m2 = class_getInstanceMethod([UILabel class], @selector(setText:));
-        if (m2) {
-            orig_labelSetText = (void *)method_getImplementation(m2);
-            method_setImplementation(m2, (IMP)ytpe_labelSetText);
+        // No global UILabel/UIButton swizzles: developer-name replacement
+        // happens only through the YTLite-bundle string path above.
+
+        // Optional-class hooks: only install when the class exists in
+        // this YouTube version (e.g. no floating tab bar on older bases).
+        if (NSClassFromString(@"YTFloatingPivotBarView")) {
+            %init(YTPEFloatingBar);
         }
-        Method m3 = class_getInstanceMethod([UIButton class], @selector(setTitle:forState:));
-        if (m3) {
-            orig_buttonSetTitle = (void *)method_getImplementation(m3);
-            method_setImplementation(m3, (IMP)ytpe_buttonSetTitle);
+        if (NSClassFromString(@"YTVarispeedSwitchController")) {
+            %init(YTPEVarispeedA);
+        }
+        if (NSClassFromString(@"YTVarispeedSwitchControllerImpl")) {
+            %init(YTPEVarispeedB);
         }
 
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(__unused NSTimer *timer) {
+        // Delay background work well past launch.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(__unused NSTimer *timer) {
                 @try {
                     for (UIWindow *window in UIApplication.sharedApplication.windows) {
                         if (!window.hidden) YTPEScanForPromos(window, 0);
