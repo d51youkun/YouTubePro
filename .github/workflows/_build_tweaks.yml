@@ -103,6 +103,11 @@ on:
         required: true
         default: false
 
+      enable_extras:
+        type: boolean
+        required: false
+        default: true
+
       tweak_version:
         type: string
         required: false
@@ -426,11 +431,13 @@ jobs:
           mv *.appex ..
 
       - name: Checkout own repository (extras)
+        if: ${{ inputs.enable_extras }}
         uses: actions/checkout@v6
         with:
           path: own-repo
 
       - name: Build YouTubeProExtras
+        if: ${{ inputs.enable_extras }}
         run: |
           set -o pipefail
           cd own-repo/extras/YouTubeProExtras && make clean package DEBUG=0 FINALPACKAGE=1 2>&1 | tee ../../../extras-build.log
