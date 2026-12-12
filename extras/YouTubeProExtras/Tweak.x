@@ -24,6 +24,74 @@ static NSString *YTPEReplaceDevName(NSString *text) {
     return result;
 }
 
+#pragma mark - Branding: YouTube Plus -> YouTubePro
+
+static NSString *YTPERebrand(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || text.length == 0) return text;
+    NSString *result = YTPEReplaceDevName(text);
+    for (NSString *name in @[@"YouTube Plus", @"YouTubePlus", @"YTPlus", @"YTLite"]) {
+        if ([result containsString:name]) {
+            result = [result stringByReplacingOccurrencesOfString:name withString:@"YouTubePro"];
+        }
+    }
+    return result;
+}
+
+// Exact-match Japanese for hardcoded (non-localized) UI strings.
+static NSString *YTPEHardcodedJP(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || text.length == 0) return text;
+    static NSDictionary<NSString *, NSString *> *map = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        map = @{
+            @"Quality": @"画質",
+            @"Save in...": @"保存先",
+            @"Save in…": @"保存先",
+            @"Downloads": @"ダウンロード",
+            @"Download later": @"後でダウンロード",
+            @"Download": @"ダウンロード",
+            @"Advanced": @"詳細設定",
+            @"General": @"一般",
+            @"About": @"情報",
+            @"Version": @"バージョン",
+            @"Settings": @"設定",
+            @"Cancel": @"キャンセル",
+            @"Done": @"完了",
+            @"Delete": @"削除",
+            @"Share": @"共有",
+            @"Rename": @"名前を変更",
+            @"Play": @"再生",
+            @"Pause": @"一時停止",
+            @"Resume": @"再開",
+            @"Retry": @"再試行",
+            @"Search": @"検索",
+            @"History": @"履歴",
+            @"Library": @"ライブラリ",
+            @"Subscriptions": @"登録チャンネル",
+            @"Home": @"ホーム",
+            @"Shorts": @"ショート",
+            @"Create": @"作成",
+        };
+    });
+    return map[text] ?: YTPERebrand(text);
+}
+
+static BOOL YTPEIsSupportTitle(NSString *title) {
+    if (![title isKindOfClass:[NSString class]]) return NO;
+    static NSSet<NSString *> *titles = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        titles = [NSSet setWithArray:@[
+            @"Support development", @"開発を支援",
+            @"Contributors", @"貢献者",
+            @"Open source libraries", @"オープンソースライブラリ",
+            @"My Telegram channel", @"Telegram チャンネル",
+            @"Donate", @"寄付",
+        ]];
+    });
+    return [titles containsObject:title];
+}
+
 #pragma mark - Default settings (user's plist)
 
 static void YTPEApplyDefaults(void) {
@@ -99,8 +167,8 @@ static NSString *ytpe_localizedString(NSBundle *self, SEL _cmd, NSString *key, N
         NSString *path = self.bundlePath;
         if (path && [path containsString:@"YTLite.bundle"]) {
             NSString *translated = YTPETranslations()[key];
-            if (translated) return YTPEReplaceDevName(translated);
-            return YTPEReplaceDevName(orig_localizedString(self, _cmd, key, value, table));
+            if (translated) return YTPERebrand(translated);
+            return YTPERebrand(orig_localizedString(self, _cmd, key, value, table));
         }
     } @catch (__unused NSException *e) {}
     return orig_localizedString(self, _cmd, key, value, table);
@@ -410,6 +478,62 @@ static void YTPEAddSpeedOptions(id controller) {
 %end
 %end
 
+#pragma mark - Support menu removal / account links / hardcoded JP
+
+%group YTPESettings
+%hook YTSettingsViewController
+- (void)setSectionItems:(NSArray *)items forCategory:(NSUInteger)category title:(NSString *)title icon:(id)icon titleDescription:(NSString *)titleDescription headerHidden:(BOOL)headerHidden {
+    @try {
+        NSMutableArray *filtered = [NSMutableArray array];
+        for (id item in items) {
+            NSString *itemTitle = nil;
+            @try { itemTitle = [item valueForKey:@"title"]; } @catch (__unused NSException *e) {}
+            if (YTPEIsSupportTitle(itemTitle)) continue;
+            [filtered addObject:item];
+        }
+        %orig(filtered, category, YTPEHardcodedJP(title), icon, titleDescription, headerHidden);
+        return;
+    } @catch (__unused NSException *e) {}
+    %orig;
+}
+- (void)setSectionItems:(NSArray *)items forCategory:(NSUInteger)category title:(NSString *)title titleDescription:(NSString *)titleDescription headerHidden:(BOOL)headerHidden {
+    @try {
+        NSMutableArray *filtered = [NSMutableArray array];
+        for (id item in items) {
+            NSString *itemTitle = nil;
+            @try { itemTitle = [item valueForKey:@"title"]; } @catch (__unused NSException *e) {}
+            if (YTPEIsSupportTitle(itemTitle)) continue;
+            [filtered addObject:item];
+        }
+        %orig(filtered, category, YTPEHardcodedJP(title), titleDescription, headerHidden);
+        return;
+    } @catch (__unused NSException *e) {}
+    %orig;
+}
+%end
+
+%hook YTUIUtils
++ (BOOL)openURL:(NSURL *)url {
+    @try {
+        NSString *s = url.absoluteString.lowercaseString;
+        if (s && ([s containsString:@"dayanch96"] || [s containsString:@"paypal.me"] ||
+                  [s containsString:@"buymeacoffee"] || [s containsString:@"boosty.to"] ||
+                  [s containsString:@"t.me/"] || [s containsString:@"telegram"] ||
+                  [s containsString:@"github.com/sponsors"] || [s containsString:@"dvntm"])) {
+            return %orig([NSURL URLWithString:@"https://github.com/d51youkun/YouTubePro"]);
+        }
+    } @catch (__unused NSException *e) {}
+    return %orig;
+}
+%end
+
+%hook YTActionSheetAction
++ (id)actionWithTitle:(NSString *)title iconImage:(id)icon secondaryIconImage:(id)secondary accessibilityIdentifier:(NSString *)identifier handler:(id)handler {
+    return %orig(YTPEHardcodedJP(title), icon, secondary, identifier, handler);
+}
+%end
+%end
+
 #pragma mark - Constructor
 
 %ctor {
@@ -444,6 +568,11 @@ static void YTPEAddSpeedOptions(id controller) {
         }
         if (NSClassFromString(@"YTVarispeedSwitchControllerImpl")) {
             %init(YTPEVarispeedB);
+        }
+        if (NSClassFromString(@"YTSettingsViewController") &&
+            NSClassFromString(@"YTUIUtils") &&
+            NSClassFromString(@"YTActionSheetAction")) {
+            %init(YTPESettings);
         }
 
         // Delay background work well past launch.
