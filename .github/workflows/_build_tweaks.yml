@@ -432,8 +432,17 @@ jobs:
 
       - name: Build YouTubeProExtras
         run: |
-          cd own-repo/extras/YouTubeProExtras && make clean package DEBUG=0 FINALPACKAGE=1
+          cd own-repo/extras/YouTubeProExtras && make clean package DEBUG=0 FINALPACKAGE=1 2>&1 | tee ../../../extras-build.log
           mv packages/*.deb ../../../youtubeproextras.deb
+
+      - name: Upload extras build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: extras-build-log
+          path: extras-build.log
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Upload built debs as artifacts
         uses: actions/upload-artifact@v7
