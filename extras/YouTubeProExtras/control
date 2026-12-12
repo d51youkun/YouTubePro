@@ -1,0 +1,9 @@
+Package: com.d51youkun.youtubeproextras
+Name: YouTubeProExtras
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: YouTubePro extras - Japanese settings, old tab UI, extended speed, auto-save downloads to Photos
+Maintainer: 夏村洋平
+Author: 夏村洋平
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
