@@ -297,24 +297,48 @@ static void YTPEScanDownloads(void) {
         UIView *bar = (UIView *)self;
         UIView *superview = bar.superview;
         if (!superview) return;
-        // Only restyle when hosted in a full-width container (the real
-        // tab bar), not in previews/cells.
         CGFloat containerWidth = superview.bounds.size.width;
         CGFloat screenWidth = UIScreen.mainScreen.bounds.size.width;
         if (containerWidth < screenWidth * 0.9) return;
+        if (bar.bounds.size.height <= 0) return;
         adjusting = YES;
-        bar.layer.cornerRadius = 0;
-        bar.clipsToBounds = YES;
-        for (UIView *sub in bar.subviews) {
-            sub.layer.cornerRadius = 0;
+        // Liquid Glass: keep floating rounded pill, translucent blur,
+        // light border/highlight, soft shadow. Do not change frame/layout.
+        CGFloat radius = bar.bounds.size.height / 2.0;
+        bar.layer.cornerRadius = radius;
+        bar.layer.cornerCurve = kCACornerCurveContinuous;
+        bar.layer.borderWidth = 0.5;
+        bar.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+        bar.layer.shadowColor = [UIColor blackColor].CGColor;
+        bar.layer.shadowOpacity = 0.25;
+        bar.layer.shadowRadius = 16.0;
+        bar.layer.shadowOffset = CGSizeMake(0, 6);
+        bar.backgroundColor = [UIColor clearColor];
+        // Insert/reuse a glass backdrop as the bottom-most subview.
+        static const void *kGlassKey = &kGlassKey;
+        UIView *glass = objc_getAssociatedObject(bar, kGlassKey);
+        if (!glass || glass.superview != bar) {
+            UIVisualEffect *effect = nil;
+            Class glassCls = NSClassFromString(@"UIGlassEffect");
+            if (glassCls && [glassCls instancesRespondToSelector:@selector(initWithStyle:)]) {
+                // UIGlassEffectStyleRegular == 0
+                effect = [[glassCls alloc] initWithStyle:0];
+            }
+            if (!effect) {
+                effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+            }
+            UIVisualEffectView *ev = [[UIVisualEffectView alloc] initWithEffect:effect];
+            ev.userInteractionEnabled = NO;
+            ev.clipsToBounds = YES;
+            [bar insertSubview:ev atIndex:0];
+            objc_setAssociatedObject(bar, kGlassKey, ev, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            glass = ev;
         }
-        CGRect frame = bar.frame;
-        CGFloat height = frame.size.height;
-        CGFloat y = superview.bounds.size.height - height;
-        if (fabs(frame.origin.x) > 0.5 || fabs(frame.size.width - containerWidth) > 0.5 ||
-            fabs(frame.origin.y - y) > 0.5) {
-            bar.frame = CGRectMake(0, y, containerWidth, height);
-        }
+        glass.frame = bar.bounds;
+        glass.layer.cornerRadius = radius;
+        glass.layer.cornerCurve = kCACornerCurveContinuous;
+        glass.clipsToBounds = YES;
+        [bar sendSubviewToBack:glass];
         adjusting = NO;
     } @catch (__unused NSException *e) {}
 }
