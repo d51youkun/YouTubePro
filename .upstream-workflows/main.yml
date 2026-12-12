@@ -1,4 +1,4 @@
-name: Create YouTube Plus or MaxTube app
+name: Create YouTube Plus or YouTubePro app
 
 on:
   workflow_dispatch:
@@ -40,85 +40,85 @@ on:
         default: false
 
       enable_ytweaks:
-        description: "Integrate YTweaks (MaxTube)"
+        description: "Integrate YTweaks (YouTubePro)"
         type: boolean
         required: true
         default: false
         
       enable_gonerino:
-        description: "Integrate Gonerino (MaxTube)"
+        description: "Integrate Gonerino (YouTubePro)"
         type: boolean
         required: true
         default: false
 
       enable_youspeed:
-       description: "Integrate YouSpeed (MaxTube)"
+       description: "Integrate YouSpeed (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ytlcm:
-       description: "Integrate YTLowContrastMode (MaxTube)"
+       description: "Integrate YTLowContrastMode (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_VolumeBoostYT:
-       description: "Integrate VolumeBoostYT (not compatible with iOS 15; MaxTube)"
+       description: "Integrate VolumeBoostYT (not compatible with iOS 15; YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_YouGetCaption:
-       description: "Integrate YouGetCaption (MaxTube)"
+       description: "Integrate YouGetCaption (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ytpf:
-       description: "Integrate YTPlaybackFix (MaxTube)"
+       description: "Integrate YTPlaybackFix (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ytpfBETA:
-       description: "Integrate my YTPlaybackFix but latest beta version, at your own risk... (MaxTube)"
+       description: "Integrate my YTPlaybackFix but latest beta version, at your own risk... (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ycq:
-       description: "Integrate YouChooseQuality (MaxTube)"
+       description: "Integrate YouChooseQuality (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ys:
-       description: "Integrate YouShare (MaxTube)"
+       description: "Integrate YouShare (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_youloop:
-       description: "Integrate YouLoop (MaxTube)"
+       description: "Integrate YouLoop (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_youmute:
-       description: "Integrate YouMute (MaxTube)"
+       description: "Integrate YouMute (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ytlocalqueue:
-        description: "Integrate YTLocalQueue (MaxTube)"
+        description: "Integrate YTLocalQueue (YouTubePro)"
         type: boolean
         required: true
         default: false
 
       enable_ytgifbar:
-        description: "NEW! Integrate YTGIFBar (MaxTube)"
+        description: "NEW! Integrate YTGIFBar (YouTubePro)"
         type: boolean
         required: true
         default: false
@@ -190,8 +190,7 @@ jobs:
       - name: Checkout main branch
         uses: actions/checkout@v6.0.2       
         with:
-          repository: Mark02-2012/MaxTube 
-          ref: main
+                    ref: main
           
       - name: Download built debs
         uses: actions/download-artifact@v8
@@ -237,7 +236,7 @@ jobs:
             
             echo "RELEASE_PREFIX=YTPlus" >> $GITHUB_ENV
           else
-            echo "RELEASE_PREFIX=MaxTube" >> $GITHUB_ENV
+            echo "RELEASE_PREFIX=YouTubePro" >> $GITHUB_ENV
           fi
 
       - name: Install cyan

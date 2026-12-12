@@ -1,7 +1,7 @@
 
 workflows:
-  youtube-plus-maxtube:
-    name: Create YouTube Plus or MaxTube app
+  youtube-plus-youtubepro:
+    name: Create YouTube Plus or YouTubePro app
     max_build_duration: 120
     instance_type: mac_mini_m2
 
@@ -37,67 +37,67 @@ workflows:
         default: false
 
       enable_ytweaks:
-        description: "Integrate YTweaks (MaxTube)"
+        description: "Integrate YTweaks (YouTubePro)"
         type: boolean
         default: false
 
       enable_gonerino:
-        description: "Integrate Gonerino (MaxTube)"
+        description: "Integrate Gonerino (YouTubePro)"
         type: boolean
         default: false
 
       enable_youspeed:
-        description: "Integrate YouSpeed (MaxTube)"
+        description: "Integrate YouSpeed (YouTubePro)"
         type: boolean
         default: false
 
       enable_ytlcm:
-        description: "Integrate YTLowContrastMode (MaxTube)"
+        description: "Integrate YTLowContrastMode (YouTubePro)"
         type: boolean
         default: false
 
       enable_VolumeBoostYT:
-        description: "Integrate VolumeBoostYT (not compatible with iOS 15; MaxTube)"
+        description: "Integrate VolumeBoostYT (not compatible with iOS 15; YouTubePro)"
         type: boolean
         default: false
 
       enable_YouGetCaption:
-        description: "Integrate YouGetCaption (MaxTube)"
+        description: "Integrate YouGetCaption (YouTubePro)"
         type: boolean
         default: false
 
       enable_ytpf:
-        description: "Integrate YTPlaybackFix (MaxTube)"
+        description: "Integrate YTPlaybackFix (YouTubePro)"
         type: boolean
         default: false
 
       enable_ytpfBETA:
-        description: "Integrate YTPlaybackFix beta (MaxTube)"
+        description: "Integrate YTPlaybackFix beta (YouTubePro)"
         type: boolean
         default: false
 
       enable_ycq:
-        description: "Integrate YouChooseQuality (MaxTube)"
+        description: "Integrate YouChooseQuality (YouTubePro)"
         type: boolean
         default: false
 
       enable_ys:
-        description: "Integrate YouShare (MaxTube)"
+        description: "Integrate YouShare (YouTubePro)"
         type: boolean
         default: false
 
       enable_youloop:
-        description: "Integrate YouLoop (MaxTube)"
+        description: "Integrate YouLoop (YouTubePro)"
         type: boolean
         default: false
 
       enable_youmute:
-        description: "Integrate YouMute (MaxTube)"
+        description: "Integrate YouMute (YouTubePro)"
         type: boolean
         default: false
 
       enable_ytlocalqueue:
-        description: "Integrate YTLocalQueue (MaxTube)"
+        description: "Integrate YTLocalQueue (YouTubePro)"
         type: boolean
         default: false
 
@@ -346,11 +346,11 @@ workflows:
           fi
 
           if [[ "$YTLOCALQUEUE" == "true" || "$YTLCM" == "true" || "$YTPFBETA" == "true" || "$YTPF" == "true" ]]; then
-            echo "Downloading MaxTube Extras..."
+            echo "Downloading YouTubePro Extras..."
 
             curl --fail --location --retry 3 \
               "https://files.catbox.moe/88okf5.deb" \
-              -o maxtubeextras.deb
+              -o youtubeproextras.deb
           fi
 
           # -----------------------------------------------------
@@ -583,7 +583,7 @@ workflows:
           DISPLAY_NAME="${{ inputs.display_name }}"
           BUNDLE_ID="${{ inputs.bundle_id }}"
 
-          GH_REPO="Mark02-2012/MaxTube"
+          GH_REPO="d51youkun/YouTubePro"
 
           # -----------------------------------------------------
           # Download and validate IPA
@@ -648,7 +648,7 @@ workflows:
                 "${{ inputs.enable_youmute }}" == "true" ||
                 "${{ inputs.enable_ytpfBETA }}" == "true" ]]; then
 
-            RELEASE_PREFIX="MaxTube"
+            RELEASE_PREFIX="YouTubePro"
           fi
 
           OUTPUT_IPA="${RELEASE_PREFIX}_${YT_VERSION}_${TWEAK_VERSION}.ipa"

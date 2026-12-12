@@ -183,13 +183,13 @@ jobs:
         run: |
           wget "https://files.catbox.moe/ot36b9.deb" --no-verbose -O ytgifbar.deb
 
-      - name: Download MaxTubeSections 1.4.0
+      - name: Download YouTubeProSections 1.4.0
         run: |
-          wget "https://files.catbox.moe/qqhvsg.deb" --no-verbose -O maxtubesections.deb
+          wget "https://files.catbox.moe/qqhvsg.deb" --no-verbose -O youtubeprosections.deb
 
-      - name: Download MaxTubeInfos 1.0.0
+      - name: Download YouTubeProInfos 1.0.0
         run: |
-          wget "https://files.catbox.moe/tlaxxn.deb" --no-verbose -O maxtubeinfos.deb
+          wget "https://files.catbox.moe/tlaxxn.deb" --no-verbose -O youtubeproinfos.deb
 
       - name: Download YouTube Plus (by URL)
         if: ${{ inputs.tweak_url != '' }}

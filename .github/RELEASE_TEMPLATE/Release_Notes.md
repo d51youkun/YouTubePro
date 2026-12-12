@@ -4,5 +4,5 @@
 - **iOS 17+**
 ## Must read:
 - Releases named **YTPlus** are releases with only YouPiP, YTUHD, YouQuality, RYD, YTABConfig and DontEatMyContent.
-- Releases named **MaxTube** have got YouPiP, YTUHD, YouQuality, RYD, YTABConfig and DontEatMyContent **but also the extra MaxTube tweaks** 
+- Releases named **YouTubePro** have got YouPiP, YTUHD, YouQuality, RYD, YTABConfig and DontEatMyContent **but also the extra YouTubePro tweaks** 
 (YTweaks, Gonerino, YouSpeed, YTLowContrastMode, VolumeBoostYT, YouGetCaption, my tweak YTPlaybackFix, YouChooseQuality, YouShare, YouLoop and YouMute). 

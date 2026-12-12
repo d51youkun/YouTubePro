@@ -1,7 +1,7 @@
-<h1 align="center">MaxTube</h1>
+<h1 align="center">YouTubePro</h1>
 <p align="center">
-  <img src="Resources/MaxTube_logo.png" width="435"><br>
-  The best fork of <a href="https://github.com/dayanch96/YTLite">YTPlus</a>, the incredible enhancer for the YouTube app on iOS. Features over 100 customizable options, updated to the latest version without any subscription, packed with even more tweaks than the original and with extra tweaks created or forked by me.
+  <img src="Resources/icon.png" width="435"><br>
+  The best fork of <a href="https://github.com/d51youkun/YouTubePro">YTPlus</a>, the incredible enhancer for the YouTube app on iOS. Features over 100 customizable options, updated to the latest version without any subscription, packed with even more tweaks than the original and with extra tweaks created or forked by me.
 </p>
 
 <h3 align="center">
@@ -17,38 +17,28 @@
 </h3>
 
 <p align="center">
-   Fork this repo to build yourself YTPlus and MaxTube IPAs (with <a href="https://github.com/dayanch96/YTLite">YTPlus</a>. from 5.1 to 6.0, no 5.2) without DRM subscription/paywall or <a href="https://t.me/Mark02workshop_official">join my telegram channel</a> for updates, communications and pre-compiled releases.
+   Fork this repo to build yourself YTPlus and YouTubePro IPAs (with <a href="https://github.com/d51youkun/YouTubePro">YTPlus</a>. from 5.1 to 6.0, no 5.2) without DRM subscription/paywall or <a href="https://github.com/d51youkun/YouTubePro">join my GitHub channel</a> for updates, communications and pre-compiled releases.
 </p>
 
 <p align="center">
-   <strong>Don't know how to build YTPlus or MaxTube?</strong> Read <a href="#how-to-build-youtube-plus-and-maxtube-app-using-github-actions">How to build YouTube Plus and MaxTube app using GitHub Actions</a>.
+   <strong>Don't know how to build YTPlus or YouTubePro?</strong> Read <a href="#how-to-build-youtube-plus-and-youtubepro-app-using-github-actions">How to build YouTube Plus and YouTubePro app using GitHub Actions</a>.
 </p>
 
 <p align="center">
-   <strong>Want more info about my MaxTube?</strong> Read <a href="#what-means-maxtube-and-ytplusm">What Means MaxTube and YTPlusM</a>.
-</p>
-
-<p align="center">
-    <a href="https://t.me/Mark02workshop_official">
-        <picture>
-            <img width="500px"
-                src="Resources/telegram.png" />
-        </picture>
-    </a>
+   <strong>Want more info about my YouTubePro?</strong> Read <a href="#what-means-youtubepro-and-ytplusm">What Means YouTubePro and YTPlusM</a>.
 </p>
 
 ## Table of Contents
 - [Screenshots of YouTube Plus](#screenshots-of-youtube-plus)
 - [Main Features of YouTube Plus](#main-features-of-youtube-plus)
 - [FAQ](#faq)
-- [How to build YouTube Plus and MaxTube app using GitHub Actions](#how-to-build-youtube-plus-and-maxtube-app-using-github-actions)
+- [How to build YouTube Plus and YouTubePro app using GitHub Actions](#how-to-build-youtube-plus-and-youtubepro-app-using-github-actions)
 - [How to find decrypted YouTube IPAs](#how-to-find-decrypted-youtube-ipas)
-- [What Means MaxTube and YTPlusM](#what-means-maxtube-and-ytplusm)
-- [MaxTube versions changelog](#maxtube-versions-changelog)
+- [What Means YouTubePro and YTPlusM](#what-means-youtubepro-and-ytplusm)
+- [YouTubePro versions changelog](#youtubepro-versions-changelog)
 - [Supported YouTube Version](#supported-youtube-version)
 - [Supported YouTube Version For iOS 15](#supported-youtube-version-for-ios-15)
 - [Tweak Integration Details](#tweak-integration-details)
-- [Special thanks](#special-thanks)
 
 ## Screenshots of YouTube Plus
 <table>
@@ -96,19 +86,19 @@
 - [🇮🇹 FAQ in Italiano](FAQs/FAQ_IT.md)
 - [🇵🇱 FAQ po polsku](FAQs/FAQ_PL.md)
 
-## How to build YouTube Plus and MaxTube app using Github actions
+## How to build YouTube Plus and YouTubePro app using Github actions
 > [!NOTE]
 > If this your first time, complete following steps before starting:
 >
-> 1. [Fork this repository](https://github.com/Mark02-2012/MaxTube/fork) using this link or the fork button on the top right (If you already have YTLite or similar fork that prevents you from forking my MaxTube, you should delete that fork to be able to fork my repository).
-> 2. On your forked MaxTube (ex YTPlusM) repository, go to **Repository Settings** > **Actions**, enable **Read and Write** permissions.
+> 1. [Fork this repository](https://github.com/d51youkun/YouTubePro/fork) using this link or the fork button on the top right (If you already have YTLite or similar fork that prevents you from forking my YouTubePro, you should delete that fork to be able to fork my repository).
+> 2. On your forked YouTubePro (ex YTPlusM) repository, go to **Repository Settings** > **Actions**, enable **Read and Write** permissions.
 > 3. Then go to the **Actions** tab (if you can't find it, you can just add /actions to the url) and click on the green button **I understand my workflows, go ahead and enable them**.
 
 <details>
-  <summary>How to build YTPlus and MaxTube app</summary>
+  <summary>How to build YTPlus and YouTubePro app</summary>
   <ol>
-    <li>If you already have a fork of MY repository MaxTube, click on <strong>Sync fork</strong>, and if your branch is out-of-date, click on <strong>Update branch</strong>.</li>
-    <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Create YouTube Plus or MaxTube app</strong>.</li>
+    <li>If you already have a fork of MY repository YouTubePro, click on <strong>Sync fork</strong>, and if your branch is out-of-date, click on <strong>Update branch</strong>.</li>
+    <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Create YouTube Plus or YouTubePro app</strong>.</li>
     <li>Click the <strong>Run workflow</strong> button located on the right side.</li>
     <li>Mark or unmark the tweaks you want to integrate. Learn more about them in the <a href="#tweak-integration-details">Tweak Integration Details</a> section.</li>
     <li>Prepare a decrypted .ipa file <em>(if you don't know where to find it read <a href="#how-to-find-decrypted-youtube-ipas">this</a>)</em>, then upload it to a file provider (e.g., filebin.net, filemail.com, Dropbox or catbox.moe are recommended). Paste the URL of the decrypted IPA file in the provided field.</li>
@@ -140,7 +130,7 @@
 <details>
   <summary>How to generate deb files of all the integrated tweaks (also for jailbreak)</summary>
   <ol>
-    <li>If you already have a fork of MY repository MaxTube (ex YTPlusM), click on <strong>Sync fork</strong>, and if your branch is out-of-date, click on <strong>Update branch</strong>.</li>
+    <li>If you already have a fork of MY repository YouTubePro (ex YTPlusM), click on <strong>Sync fork</strong>, and if your branch is out-of-date, click on <strong>Update branch</strong>.</li>
     <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Generate deb files</strong>.</li>
     <li>Click the <strong>Run workflow</strong> button located on the right side.</li>
     <li>Mark or unmark the tweaks you want to generate. Learn more about them in the <a href="#tweak-integration-details">Tweak Integration Details</a> section.</li>
@@ -153,13 +143,13 @@
 
 ## How to find decrypted YouTube IPAs
 
-**If you have Telegram:**
-1. Open Telegram
+**If you have GitHub:**
+1. Open GitHub
 2. Search for "Eevee IPA Decrypter bot"
 3. Start the bot and send him the link for YouTube on App Store
 4. He will send you the latest YouTube decrypted IPA
 
-**If you don't have Telegram/want another version of YouTube:**
+**If you don't have GitHub/want another version of YouTube:**
 > [!NOTE]
 > For this make sure to disable all adblocks you have (NextDNS, ADGuard, Brave Shields, uBlock Origin etc.)
 
@@ -168,17 +158,17 @@
 3. On the search bar, type "YouTube", click on "Search" and YouTube
 4. Scroll down and click on "Download for free" to download the latest available version immediately, click on "Previous versions" instead to download older versions
 
-## What Means MaxTube and YTPlusM
+## What Means YouTubePro and YTPlusM
 <details>
  <summary><strong>Read here</strong></summary>
-<p><strong>MaxTube</strong> is my fork of <a href="https://github.com/dayanch96/YTLite">YTPlus</a> that has <strong>13</strong> more tweaks integrated</strong> (<a href="https://github.com/Mark02-2012/MaxTube#tweak-integration-details">Read more here</a>) + YTPlus without subscription required.
+<p><strong>YouTubePro</strong> is my fork of <a href="https://github.com/d51youkun/YouTubePro">YTPlus</a> that has <strong>13</strong> more tweaks integrated</strong> (<a href="https://github.com/d51youkun/YouTubePro#tweak-integration-details">Read more here</a>) + YTPlus without subscription required.
 
 <strong>But why the old name was "YTPlusM"?</strong>
-Well, the original project is named <a href="https://github.com/dayanch96/YTLite">YTPlus</a>, so since my fork provides more advantages, I wanted to add an "M" to indicate that it's YTPlus, but improved by me, Mark02.
+Well, the original project is named <a href="https://github.com/d51youkun/YouTubePro">YTPlus</a>, so since my fork provides more advantages, I wanted to add an "M" to indicate that it's YTPlus, but improved by me, d51youkun.
 </p>
 </details>
 
-## MaxTube versions changelog
+## YouTubePro versions changelog
 <details><summary><strong>1.0 (April 14 2026)</strong></summary>
 First release, added YTweaks, Gonerino and YouSpeed injectable</details>
 
@@ -198,7 +188,7 @@ Added YouChooseQuality, YouShare and PleaseDontStopTheMusic + replaced YTLowCont
 Updated YouTube Plus from 5.2.1 to 5.2.2; cracked by <a href="https://www.reddit.com/u/shinewake/s/ZeFbBOkUAa">zarzel</a> and compiled the .deb by myself</details>
 
 <details><summary><strong>1.5 (August 24 2026)</strong></summary>
-• Changed name from YTPlusM to MaxTube
+• Changed name from YTPlusM to YouTubePro
 
 • Fixed YTLowContrastMode setting section not showing in 20.x versions.
 
@@ -212,7 +202,7 @@ Updated YouTube Plus from 5.2.1 to 5.2.2; cracked by <a href="https://www.reddit
 Replaced VolumeBoostYT by irum0320 with the fork by candyzp</details>
 
 <details><summary><strong>1.5.4 (September 1 2026)</strong></summary>
-Returned to the original VolumeBoostYT tweak because the fork used in MaxTube 1.5.3 was buggy.</details>
+Returned to the original VolumeBoostYT tweak because the fork used in YouTubePro 1.5.3 was buggy.</details>
 
 <details><summary><strong>1.6 (September 12 2026)</strong></summary>
 • Updated YTPlaybackFix (specifically Spoof Client method, now spoofs to TV Simply client as Android VR is now broken and has buffers)
@@ -230,7 +220,7 @@ Fixed Gonerino lag issue in playlists</details>
 • My tweak YTPlaybackFix will not be in my prebulit IPAs anymore, as YTPlus now has its own and seems better, and also Gonerino will not be anymore in my pre-compiled IPAs, because it caused issues, but if you want them you can build an IPA by yourself with them with GitHub Actions</details>
 
 <details><summary><strong>2.0 (October 4 2026)</strong></summary>
-• MaxTube now offers extra features, grouped in a new section in YouTube settings called "MaxTube Extras". These extras are tweaks created or forked by me, which currently include my fork of YTLowContrastMode and my fixed copy of the YTLocalQueue tweak; You can use YTLocalQueue by opening a video and clicking the new buttons in the overlay to add and/or skip videos in the queue, and also to view the videos in your queue
+• YouTubePro now offers extra features, grouped in a new section in YouTube settings called "YouTubePro Extras". These extras are tweaks created or forked by me, which currently include my fork of YTLowContrastMode and my fixed copy of the YTLocalQueue tweak; You can use YTLocalQueue by opening a video and clicking the new buttons in the overlay to add and/or skip videos in the queue, and also to view the videos in your queue
 
 • Updated YTPlus to 6.0b2, which should also fix some video issues</details>
 
@@ -241,26 +231,26 @@ Fixed duplicated YTLocalQueue setting section</details>
 Updated YTPlus from 6.0b2 to 6.0 stable (this should fix many of the issues you may be experiencing; if you encounter problems with it in LiveContainer, please let me know, though it should be working normally)</details>
 
 <details><summary><strong>3.0 (November 28 2026)</strong></summary>
-• Settings are now divided into multiple parts for specific tweaks; the MaxTube Extras Tweak section remains dedicated to my tweaks/forks of tweaks
+• Settings are now divided into multiple parts for specific tweaks; the YouTubePro Extras Tweak section remains dedicated to my tweaks/forks of tweaks
 
 • Added YTGIFBar, a tweak to trasform the seekbar scrubbler of YouTube in an animated GIF or a static photo; the default GIF is a running Pikatchu, enjoy customizing your seekbar!
 
 • Updated YTLocalQueue, now it uses only one button to do three things in the video overlay
 
-• Added MaxTubeInfos tweak to show the YouTube version, the YTPlus versions and the MaxTube version in settings
+• Added YouTubeProInfos tweak to show the YouTube version, the YTPlus versions and the YouTubePro version in settings
 
 • Updated YTLowContrastMode, now it's disabled and less darker by default
 
 • Updated VolumeBoostYT, now it's disabled by default 
 
-• Added the number of the MaxTube version in the name of the IPA</details>
+• Added the number of the YouTubePro version in the name of the IPA</details>
 
 ## Supported YouTube Version
 <ul>
    <li><strong>Latest confirmed:</strong> <em>21.47.6</em></li>
    <li><strong>Date tested:</strong> <em>November 28, 2026</em></li>
    <li><strong>YouTube Plus:</strong> <em>6.0</em></li>
-   <li><strong>MaxTube:</strong> <em>3.0</em></li>
+   <li><strong>YouTubePro:</strong> <em>3.0</em></li>
 </ul>
 
 ## Supported YouTube Version For iOS 15
@@ -268,7 +258,7 @@ Updated YTPlus from 6.0b2 to 6.0 stable (this should fix many of the issues you 
    <li><strong>Latest confirmed:</strong> <em>20.21.6</em></li>
    <li><strong>Date tested:</strong> <em>November 28, 2026</em></li>
    <li><strong>YouTube Plus:</strong> <em>6.0</em></li>
-   <li><strong>MaxTube:</strong> <em>3.0</em></li>
+   <li><strong>YouTubePro:</strong> <em>3.0</em></li>
 </ul>
 
 ## Tweak Integration Details
@@ -315,125 +305,94 @@ Updated YTPlus from 6.0b2 to 6.0 stable (this should fix many of the issues you 
 </details>
 
 <details>
- <summary>YTweaks (only in MaxTube versions)</summary>
+ <summary>YTweaks (only in YouTubePro versions)</summary>
  <p>YTweaks is a tweak developed by <a href="https://github.com/fosterbarnes">fosterbarnes</a> that adds various tweaks for the iOS YouTube app.</p>
  <p><strong>YTweaks preferences</strong> are available in the <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/fosterbarnes/YTweaks">in fosterbarnes' repository</a>.</p>
 </details>
 
 <details>
- <summary>Gonerino (only in MaxTube versions, not anymore in my precompiled IPAs)</summary>
+ <summary>Gonerino (only in YouTubePro versions, not anymore in my precompiled IPAs)</summary>
  <p>Gonerino is a tweak developed by <a href="https://github.com/castdrian">castdrian</a>, a tweak to block specific videos, channels and words for the iOS YouTube app.</p>
  <p><strong>Gonerino preferences</strong> are available in the <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/castdrian/Gonerino">in castdrian's repository</a>.</p>
 </details>
 
 <details>
- <summary>YouSpeed (only in MaxTube versions)</summary>
+ <summary>YouSpeed (only in YouTubePro versions)</summary>
  <p>YouSpeed is a tweak developed by <a href="https://github.com/PoomSmart">PoomSmart</a>, a tweak to view, change and add video speed options in the video overlay.</p>
  <p><strong>YouSpeed preferences</strong> are available in the <strong>Video overlay</strong> section under <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/PoomSmart/YouSpeed">in PoomSmart's repository</a>.</p>
 </details>
 
 <details>
- <summary>YTLowContrastMode (only in MaxTube versions)</summary>
+ <summary>YTLowContrastMode (only in YouTubePro versions)</summary>
  <p>YTLowContrastMode is a tweak developed by <a href="https://github.com/arichornlover">arichornlover</a>, a Tweak to make YT and YTMusic apps' Interface Low Contrast as possible and Easy on the eyes. (In the IPAs will be used my fork of it)</p>
- <p><strong>YTLowContrastMode preferences</strong> are available in the <strong>YouTube settings</strong> under <strong>MaxTube Extras section</strong>.</p>
- <p>Source code and additional information are available <a href="https://github.com/Mark02-2012/YTLowContrastMode">in mine repository</a>.</p>
+ <p><strong>YTLowContrastMode preferences</strong> are available in the <strong>YouTube settings</strong> under <strong>YouTubePro Extras section</strong>.</p>
+ <p>Source code and additional information are available <a href="https://github.com/d51youkun/YTLowContrastMode">in mine repository</a>.</p>
 </details>
 
 <details>
- <summary>VolumeBoostYT (only in MaxTube versions, not in my iOS 15+ precompiled IPAs)</summary>
+ <summary>VolumeBoostYT (only in YouTubePro versions, not in my iOS 15+ precompiled IPAs)</summary>
  <p>VolumeBoostYT is a tweak developed by <a href="https://github.com/VasirakCalgux">VasirakCalgux</a> that provides an independent, gesture-based volume control for the YouTube app, completely separate from the system volume.</p>
  <p><strong>VolumeBoostYT preferences</strong> are available in the <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/VasirakCalgux/VolumeBoostYT">in VasirakCalgux's repository, but in my repo I integrated my private fork of it</a>.</p>
 </details>
 
 <details>
- <summary>YouGetCaption (only in MaxTube versions)</summary>
+ <summary>YouGetCaption (only in YouTubePro versions)</summary>
  <p>YouGetCaption is a tweak developed by <a href="https://github.com/PoomSmart">PoomSmart</a> that views and copies video caption from YouTube app from the video overlay.</p>
  <p><strong>YouGetCaption preferences</strong> are available in the <strong>Video overlay</strong> section under <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/PoomSmart/YouGetCaption">in PoomSmart's repository</a>.</p>
 </details>
 
 <details>
- <summary>YTPlaybackFix (only in MaxTube versions, not anymore in my precompiled IPAs)</summary>
+ <summary>YTPlaybackFix (only in YouTubePro versions, not anymore in my precompiled IPAs)</summary>
  <p>YTPlaybackFix is a tweak developed by me that try to fix playback issues by using my method (refreshing the video every time the error 14 and 0 appears "something went wrong") and YouFixPlaybackIssues by @AppropriateNet2928</p>
- <p><strong>YTPlaybackFix preferences</strong> are available in the <strong>YouTube settings</strong> under <strong>MaxTube Extras section.</strong></p>
- <p>Source code and additional information are available <a href="https://github.com/Mark02-2012/YTPlaybackFix">in my repository</a>.</p>
+ <p><strong>YTPlaybackFix preferences</strong> are available in the <strong>YouTube settings</strong> under <strong>YouTubePro Extras section.</strong></p>
+ <p>Source code and additional information are available <a href="https://github.com/d51youkun/YTPlaybackFix">in my repository</a>.</p>
 </details>
 
 <details>
- <summary>YouChooseQuality (only in MaxTube versions)</summary>
+ <summary>YouChooseQuality (only in YouTubePro versions)</summary>
  <p>YouChooseQuality is a tweak developed by <a href="https://github.com/PoomSmart">PoomSmart</a> that auto-selects the video quality of choice in iOS YouTube app.</p>
  <p><strong>YouChooseQuality preferences</strong> are available in the <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/PoomSmart/YouChooseQuality">in PoomSmart's repository</a>.</p>
 </details>
 
 <details>
- <summary>YouShare (only in MaxTube versions)</summary>
+ <summary>YouShare (only in YouTubePro versions)</summary>
  <p>YouShare is a tweak developed by <a href="https://github.com/PoomSmart">PoomSmart</a> (but I'm using <a href="https://github.com/Tonwalter888/YouShare">this fork</a> by <a href="https://github.com/Tonwalter888">TonWalter888</a>) that allows you to share videos faster in iOS YouTube app.</p>
  <p><strong>YouShare preferences</strong> are available in the <strong>Video Overlay</strong> section under <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/Tonwalter888/YouShare">in Tonwalter888's repository</a>.</p>
 </details>
 
 <details>
- <summary>YouLoop (only in MaxTube versions)</summary>
+ <summary>YouLoop (only in YouTubePro versions)</summary>
  <p>YouLoop is a tweak developed by <a href="https://github.com/bhackel">bhackel</a> that adds a player button to enable/disable looping on the current video.</p>
  <p><strong>YouLoop preferences</strong> are available in the <strong>Video Overlay</strong> section under <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/bhackel/YouLoop">in bhackel's repository</a>.</p>
 </details>
 
 <details>
- <summary>YouMute (only in MaxTube versions)</summary>
+ <summary>YouMute (only in YouTubePro versions)</summary>
  <p>YouMute is a tweak developed by <a href="https://github.com/PoomSmart">PoomSmart</a> that adds a player button to mute/unmute the current video.</p>
  <p><strong>YouMute preferences</strong> are available in the <strong>Video Overlay</strong> section under <strong>YouTube settings</strong>.</p>
  <p>Source code and additional information are available <a href="https://github.com/PoomSmart/YouMute">in PoomSmart's repository</a>.</p>
 </details>
 
 <details>
- <summary>YTLocalQueue (only in MaxTube versions)</summary>
+ <summary>YTLocalQueue (only in YouTubePro versions)</summary>
  <p>YTLocalQueue is a tweak initially developed by <a href="https://github.com/bpetrynski">bpetrynski</a>, but fixed by me and <a href="https://github.com/AppropriateNet2928">AppropriateNet2928</a> that adds 3 buttons to the video overlay to add the video to the queue, view the queue and go to the next video in the queue.</p>
- <p><strong>YTLocalQueue preferences</strong> are available in the <strong>YouTube settings</strong> under <strong>MaxTube Extras Tweaks section</strong>.</p>
- <p>This tweak is closed source as I wanted to be a special feature for MaxTube, you can create the deb of it in the GitHub Actions in the "Generate deb files" workflow.</p>
+ <p><strong>YTLocalQueue preferences</strong> are available in the <strong>YouTube settings</strong> under <strong>YouTubePro Extras Tweaks section</strong>.</p>
+ <p>This tweak is closed source as I wanted to be a special feature for YouTubePro, you can create the deb of it in the GitHub Actions in the "Generate deb files" workflow.</p>
 </details>
 
 <details>
- <summary>YTGIFBar (only in MaxTube versions)</summary>
+ <summary>YTGIFBar (only in YouTubePro versions)</summary>
  <p>YTGIFBar is a tweak developed by me that trasform the seekbar scrubbler of YouTube in an animated GIF or a static photo; the default GIF is a running Pikatchu.</p>
- <p><strong>YTGIFBar preferences</strong> are available in the <strong>YouTube settings</strong> under <strong>MaxTube Extras Tweaks section</strong>.</p>
- <p>This tweak is closed source as I wanted to be a special feature for MaxTube, you can create the deb of it in the GitHub Actions in the "Generate deb files" workflow.</p>
+ <p><strong>YTGIFBar preferences</strong> are available in the <strong>YouTube settings</strong> under <strong>YouTubePro Extras Tweaks section</strong>.</p>
+ <p>This tweak is closed source as I wanted to be a special feature for YouTubePro, you can create the deb of it in the GitHub Actions in the "Generate deb files" workflow.</p>
 </details>
 
 
-## Special thanks
-This project is alive also thanks to those fantastic guys:
-
-
-<a href="https://github.com/dayanch96">Dayanch96</a>: **creator of YTPlus/YTLite**
-
-
-<a href="https://www.reddit.com/u/shinewake/s/ZeFbBOkUAa">shinewake</a> and <a href="https://github.com/itzzace">itzzace</a>: **patchers of YTPlus/YTLite (they removed the DRM/paywall)**
-
-
-<a href="https://github.com/fosterbarnes">fosterbarnes</a>: **creator of YTweaks**
-
-
-<a href="https://github.com/PoomSmart">PoomSmart</a>: **creator of YouSpeed, YouGetCaption, YouChooseQuality, YouShare and YouMute**
-
-
-<a href="https://github.com/arichornlover">arichornlover</a>: **creator of YTLowContrastMode**
-
-
-<a href="https://github.com/castdrian">castdrian</a>: **creator of Gonerino**
-
-
-<a href="https://github.com/irum0320">irum0320</a>: **creator of VolumeBoostYT**
-
-
-<a href="https://github.com/bhackel">bhackel</a>: **creator of YouLoop**
-
-
-<a href="https://github.com/AppropriateNet2928">AppropriateNet2928</a>: **creator of YouFixPlaybackIssues, the other method used by my YTPlaybackFix and creator of part of the new fixed YTLocalQueue tweak**
-
-<a href="https://github.com/bpetrynski">bpetrynski</a>: **original creator of YTLocalQueue**

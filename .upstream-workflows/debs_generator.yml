@@ -40,85 +40,85 @@ on:
         default: false
 
       enable_ytweaks:
-        description: "Generate YTweaks (MaxTube)"
+        description: "Generate YTweaks (YouTubePro)"
         type: boolean
         required: true
         default: false
         
       enable_gonerino:
-        description: "Generate Gonerino (MaxTube)"
+        description: "Generate Gonerino (YouTubePro)"
         type: boolean
         required: true
         default: false
 
       enable_youspeed:
-       description: "Generate YouSpeed (MaxTube)"
+       description: "Generate YouSpeed (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ytlcm:
-       description: "Generate YTLowContrastMode (MaxTube)"
+       description: "Generate YTLowContrastMode (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_VolumeBoostYT:
-       description: "Generate VolumeBoostYT (not compatible with iOS 15; MaxTube)"
+       description: "Generate VolumeBoostYT (not compatible with iOS 15; YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_YouGetCaption:
-       description: "Generate YouGetCaption (MaxTube)"
+       description: "Generate YouGetCaption (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ytpf:
-       description: "Generate YTPlaybackFix (MaxTube)"
+       description: "Generate YTPlaybackFix (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ytpfBETA:
-       description: "Generate my YTPlaybackFix but latest beta version, at your own risk... (MaxTube)"
+       description: "Generate my YTPlaybackFix but latest beta version, at your own risk... (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ycq:
-       description: "Generate YouChooseQuality (MaxTube)"
+       description: "Generate YouChooseQuality (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ys:
-       description: "Generate YouShare (MaxTube)"
+       description: "Generate YouShare (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_youloop:
-       description: "Generate YouLoop (MaxTube)"
+       description: "Generate YouLoop (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_youmute:
-       description: "Generate YouMute (MaxTube)"
+       description: "Generate YouMute (YouTubePro)"
        type: boolean
        required: true
        default: false
 
       enable_ytlocalqueue:
-        description: "Generate YTLocalQueue (MaxTube)"
+        description: "Generate YTLocalQueue (YouTubePro)"
         type: boolean
         required: true
         default: false
 
       enable_ytgifbar:
-        description: "NEW! Generate YTGIFBar (MaxTube)"
+        description: "NEW! Generate YTGIFBar (YouTubePro)"
         type: boolean
         required: true
         default: false
@@ -401,13 +401,13 @@ jobs:
         run: |
           wget "https://files.catbox.moe/ot36b9.deb" --no-verbose -O ytgifbar.deb
 
-      - name: Download MaxTubeSections 1.4.0
+      - name: Download YouTubeProSections 1.4.0
         run: |
-          wget "https://files.catbox.moe/qqhvsg.deb" --no-verbose -O maxtubesections.deb
+          wget "https://files.catbox.moe/qqhvsg.deb" --no-verbose -O youtubeprosections.deb
 
-      - name: Download MaxTubeInfos 1.0.0
+      - name: Download YouTubeProInfos 1.0.0
         run: |
-          wget "https://files.catbox.moe/tlaxxn.deb" --no-verbose -O maxtubeinfos.deb
+          wget "https://files.catbox.moe/tlaxxn.deb" --no-verbose -O youtubeproinfos.deb
 
       - name: Clone Open in YouTube (Safari extension)
         run: |

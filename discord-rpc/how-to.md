@@ -4,7 +4,7 @@ Show what you're watching on YouTube in your Discord status. In real time
 
 ## Requirements
 
-- iPhone with [YouTube Plus](https://github.com/Dayanch96/YTLite) installed
+- iPhone with [YouTube Plus](https://github.com/d51youkun/YTLite) installed
 - Discord running on your desktop
 - iPhone and desktop on the **same Wi-Fi network**
 
@@ -14,7 +14,7 @@ Show what you're watching on YouTube in your Discord status. In real time
 
 ### macOS
 
-1. Download **YouTubePlusRPC-mac.dmg** from [Releases](https://github.com/dayanch96/YTLite/releases/tag/discord-rpc)
+1. Download **YouTubePlusRPC-mac.dmg** from [Releases](https://github.com/d51youkun/YouTubePro/releases/tag/discord-rpc)
 2. Open the `.dmg` and drag the app to your Applications folder
 3. Launch **YouTube Plus RPC** from Applications
 
@@ -22,7 +22,7 @@ Show what you're watching on YouTube in your Discord status. In real time
 
 ### Windows
 
-1. Download **YouTubePlusRPC-win-setup.exe** from [Releases](https://github.com/dayanch96/YTLite/releases/tag/discord-rpc)
+1. Download **YouTubePlusRPC-win-setup.exe** from [Releases](https://github.com/d51youkun/YouTubePro/releases/tag/discord-rpc)
 2. Run the installer and follow the steps
 3. Launch **YouTube Plus RPC** from the desktop shortcut
 
