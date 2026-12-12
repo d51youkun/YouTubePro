@@ -154,13 +154,7 @@ on:
         default: true
 
       release_tag:
-        description: "Override release tag (empty = default draft release)"
-        default: ""
-        required: false
-        type: string
-
-      release_name:
-        description: "Override release name (empty = default)"
+        description: "Override release tag/name, published as prerelease (empty = default draft release)"
         default: ""
         required: false
         type: string
@@ -351,7 +345,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || format('{0}_{1}({2})', inputs.tweak_version, env.YT_VERSION, github.run_number) }}
-          name: ${{ inputs.release_name != '' && inputs.release_name || format('{0} {1} and {2} {3}', env.RELEASE_PREFIX, inputs.tweak_version, env.YT_VERSION, env.IOS_COMPATIBILITY) }}
+          name: ${{ inputs.release_tag != '' && format('TEST {0}', inputs.release_tag) || format('{0} {1} and {2} {3}', env.RELEASE_PREFIX, inputs.tweak_version, env.YT_VERSION, env.IOS_COMPATIBILITY) }}
           files: ${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa
           draft: ${{ inputs.release_tag == '' }}
           prerelease: ${{ inputs.release_tag != '' }}
