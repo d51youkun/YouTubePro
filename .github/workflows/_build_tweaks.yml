@@ -432,6 +432,7 @@ jobs:
 
       - name: Build YouTubeProExtras
         run: |
+          set -o pipefail
           cd own-repo/extras/YouTubeProExtras && make clean package DEBUG=0 FINALPACKAGE=1 2>&1 | tee ../../../extras-build.log
           mv packages/*.deb ../../../youtubeproextras.deb
 
