@@ -259,39 +259,44 @@ jobs:
 
       # YouTubeProExtras: photo auto-save needs NSPhotoLibraryAddUsageDescription,
       # otherwise requesting AddOnly access TCC-crashes. Add it if missing.
-      - name: Add photo library usage description
+      # Mod version in plist (My Apps display, like LINE); extras declares
+      # the real base version in-process. Also photo usage description.
+      - name: Set mod version and photo usage description
         if: ${{ inputs.enable_extras }}
+        env:
+          MOD_VERSION: "1.0.2"
         run: |
           ipa="${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa"
-          python3 - "$ipa" <<'PYEOF'
+          python3 - "$ipa" "$MOD_VERSION" <<'PYEOF'
           import os, plistlib, shutil, sys, zipfile
-          src = sys.argv[1]; dst = src + ".tmp"
+          src, mod_version = sys.argv[1], sys.argv[2]
+          dst = src + ".tmp"
           KEY = "NSPhotoLibraryAddUsageDescription"
           MSG = "This lets YouTubePro save downloaded videos to your photo library."
           zin = zipfile.ZipFile(src)
-          target = next((n for n in zin.namelist()
-                         if n.startswith("Payload/") and n.endswith(".app/Info.plist")
-                         and n.count("/") == 2), None)
-          assert target, "Info.plist not found"
-          info = plistlib.loads(zin.read(target))
-          if info.get(KEY):
-              print("usage description already present, skipping")
-              sys.exit(0)
-          info[KEY] = MSG
-          new_plist = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+          targets = {}
+          for n in zin.namelist():
+              if n.startswith("Payload/") and (n.endswith(".app/Info.plist") or n.endswith(".appex/Info.plist")):
+                  info = plistlib.loads(zin.read(n))
+                  info["CFBundleShortVersionString"] = mod_version
+                  info["CFBundleVersion"] = mod_version
+                  if n.count("/") == 2:
+                      info[KEY] = MSG
+                  targets[n] = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+          assert targets, "Info.plist not found"
           with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
               for item in zin.infolist():
                   zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
                   zi.compress_type = item.compress_type
                   zi.external_attr = item.external_attr
                   zi.create_system = item.create_system
-                  if item.filename == target:
-                      zout.writestr(zi, new_plist)
+                  if item.filename in targets:
+                      zout.writestr(zi, targets[item.filename])
                   else:
                       with zin.open(item) as f, zout.open(zi, "w") as out:
                           shutil.copyfileobj(f, out, 1024 * 1024)
           os.replace(dst, src)
-          print("added", KEY, "to", target)
+          print("set version", mod_version, "in", list(targets))
           PYEOF
   
       - name: Prepare Releases Notes
