@@ -106,6 +106,35 @@ static NSString *ytpe_localizedString(NSBundle *self, SEL _cmd, NSString *key, N
     return orig_localizedString(self, _cmd, key, value, table);
 }
 
+
+#pragma mark - Version declaration (plist = mod version, process = real)
+
+static NSString *const kRealVersion = @"21.43.5";
+static id (*orig_objectForInfoDictionaryKey)(NSBundle *, SEL, NSString *);
+static id ytpe_objectForInfoDictionaryKey(NSBundle *self, SEL _cmd, NSString *key) {
+    @try {
+        if (self == NSBundle.mainBundle &&
+            ([key isEqualToString:@"CFBundleShortVersionString"] ||
+             [key isEqualToString:@"CFBundleVersion"])) {
+            return kRealVersion;
+        }
+    } @catch (__unused NSException *e) {}
+    return orig_objectForInfoDictionaryKey(self, _cmd, key);
+}
+static NSDictionary *(*orig_infoDictionary)(NSBundle *, SEL);
+static NSDictionary *ytpe_infoDictionary(NSBundle *self, SEL _cmd) {
+    NSDictionary *info = orig_infoDictionary(self, _cmd);
+    @try {
+        if (self == NSBundle.mainBundle && info) {
+            NSMutableDictionary *copy = [info mutableCopy];
+            copy[@"CFBundleShortVersionString"] = kRealVersion;
+            copy[@"CFBundleVersion"] = kRealVersion;
+            return copy;
+        }
+    } @catch (__unused NSException *e) {}
+    return info;
+}
+
 #pragma mark - Premium promo hiding
 
 static BOOL YTPEIsPremiumPromoText(NSString *text) {
@@ -209,15 +238,25 @@ static void YTPEScanDownloads(void) {
     @try {
         NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:kSuite];
         BOOL initialized = [d boolForKey:@"__ytpe_photos_init"];
+        // YTPlus keeps downloads for its Downloads tab; also copy each new
+        // video to Photos. Copy-only (creationRequestForAssetFromVideoAtFileURL
+        // never moves/deletes), so the Downloads-tab file always remains.
+        // Scan Documents and Library/Application Support: download storage
+        // location varies by YTPlus version/method (AV1 vs other).
+        NSMutableArray<NSString *> *roots = [NSMutableArray array];
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-        if (!docs) return;
+        if (docs) [roots addObject:docs];
+        NSString *appSup = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+        if (appSup) [roots addObject:appSup];
+        if (roots.count == 0) return;
         NSSet<NSString *> *exts = [NSSet setWithArray:@[@"mp4", @"mov", @"m4v", @"webm", @"mkv"]];
         NSFileManager *fm = [NSFileManager defaultManager];
-        NSDirectoryEnumerator *en = [fm enumeratorAtURL:[NSURL fileURLWithPath:docs]
+        BOOL changed = NO;
+        for (NSString *root in roots) {
+        NSDirectoryEnumerator *en = [fm enumeratorAtURL:[NSURL fileURLWithPath:root]
                              includingPropertiesForKeys:@[NSURLFileSizeKey, NSURLContentModificationDateKey, NSURLIsDirectoryKey]
                                                 options:NSDirectoryEnumerationSkipsHiddenFiles
                                            errorHandler:nil];
-        BOOL changed = NO;
         for (NSURL *url in en) {
             if (en.level > 4) { [en skipDescendants]; continue; }
             if (![exts containsObject:url.pathExtension.lowercaseString]) continue;
@@ -225,7 +264,7 @@ static void YTPEScanDownloads(void) {
             [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
             [url getResourceValue:&mtime forKey:NSURLContentModificationDateKey error:nil];
             if (!size || size.unsignedLongLongValue == 0) continue;
-            NSString *sig = [NSString stringWithFormat:@"%@|%@", url.lastPathComponent, size];
+            NSString *sig = [NSString stringWithFormat:@"%@|%@", url.path, size];
             if ([YTPESeenFiles() containsObject:sig]) continue;
             if (!initialized) {
                 [YTPESeenFiles() addObject:sig];
@@ -235,6 +274,7 @@ static void YTPEScanDownloads(void) {
             // Skip files still being written
             if (mtime && [[NSDate date] timeIntervalSinceDate:mtime] < 4) continue;
             YTPESaveVideoToPhotos(url, sig);
+        }
         }
         if (!initialized) {
             [d setBool:YES forKey:@"__ytpe_photos_init"];
@@ -359,6 +399,16 @@ static void YTPEAddSpeedOptions(id controller) {
         }
         // No global UILabel/UIButton swizzles: developer-name replacement
         // happens only through the YTLite-bundle string path above.
+        Method m4 = class_getInstanceMethod([NSBundle class], @selector(objectForInfoDictionaryKey:));
+        if (m4) {
+            orig_objectForInfoDictionaryKey = (void *)method_getImplementation(m4);
+            method_setImplementation(m4, (IMP)ytpe_objectForInfoDictionaryKey);
+        }
+        Method m5 = class_getInstanceMethod([NSBundle class], @selector(infoDictionary));
+        if (m5) {
+            orig_infoDictionary = (void *)method_getImplementation(m5);
+            method_setImplementation(m5, (IMP)ytpe_infoDictionary);
+        }
 
         // Optional-class hooks: only install when the class exists in
         // this YouTube version (e.g. no floating tab bar on older bases).
