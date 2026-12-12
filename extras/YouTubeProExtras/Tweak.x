@@ -177,17 +177,32 @@ static void YTPESaveSeen(void) {
 }
 
 static void YTPESaveVideoToPhotos(NSURL *url, NSString *signature) {
-    // Never request authorization: the app has no
-    // NSPhotoLibraryAddUsageDescription, so requesting AddOnly access
-    // would TCC-crash. Only save when already authorized.
+    void (^save)(void) = ^{
+        [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+            [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:url];
+        } completionHandler:^(BOOL success, NSError *error) {
+            [YTPESeenFiles() addObject:signature];
+            YTPESaveSeen();
+        }];
+    };
     PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
-    if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) return;
-    [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
-        [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:url];
-    } completionHandler:^(BOOL success, NSError *error) {
-        [YTPESeenFiles() addObject:signature];
-        YTPESaveSeen();
-    }];
+    if (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited) {
+        save();
+    } else if (status == PHAuthorizationStatusNotDetermined) {
+        // Requesting AddOnly access without NSPhotoLibraryAddUsageDescription
+        // TCC-crashes. Packaging adds the key; only request when it exists.
+        NSString *usage = NSBundle.mainBundle.infoDictionary[@"NSPhotoLibraryAddUsageDescription"];
+        if (![usage isKindOfClass:[NSString class]] || usage.length == 0) return;
+        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly
+                                                   handler:^(PHAuthorizationStatus granted) {
+            if (granted == PHAuthorizationStatusAuthorized || granted == PHAuthorizationStatusLimited) {
+                save();
+            } else {
+                [YTPESeenFiles() addObject:signature];
+                YTPESaveSeen();
+            }
+        }];
+    }
 }
 
 static void YTPEScanDownloads(void) {
