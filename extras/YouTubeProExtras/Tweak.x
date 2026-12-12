@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <Photos/Photos.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 extern NSDictionary<NSString *, NSString *> *YTPETranslations(void);
 
@@ -286,7 +287,7 @@ static void YTPEAddSpeedOptions(id controller) {
             NSString *title = [NSString stringWithFormat:@"%g", rate];
             id option = nil;
             if ([optionClass instancesRespondToSelector:@selector(initWithTitle:rate:)]) {
-                option = [[optionClass alloc] initWithTitle:title rate:rate];
+                option = ((id (*)(id, SEL, NSString *, float))objc_msgSend)([optionClass alloc], @selector(initWithTitle:rate:), title, rate);
             }
             if (option) [copy addObject:option];
             (void)rateNum;
