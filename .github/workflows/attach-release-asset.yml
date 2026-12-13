@@ -23,7 +23,7 @@ jobs:
         run: |
           url="${{ inputs.asset_url }}"
           if echo "$url" | grep -q "d.kuku.lu"; then
-            direct=$(curl -s -e https://d.kuku.lu/ "$url" | grep -oE 'downloadDirect\("[^"]+"' | head -1 | sed 's/downloadDirect("//')
+            direct=$(curl -s -e https://d.kuku.lu/ "$url" | grep -oE 'https://[^"]+\.ipa' | head -1)
             echo "resolved: $direct"
             [ -n "$direct" ] && url="$direct"
           fi
