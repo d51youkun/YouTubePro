@@ -1240,20 +1240,11 @@ static void ytpe_addGestureRecognizer(id self, SEL _cmd, id gr) {
                     id target = nil; id action = nil;
                     @try { target = [t valueForKey:@"_target"]; } @catch (__unused NSException *e) {}
                     @try { action = [t valueForKey:@"_action"]; } @catch (__unused NSException *e) {}
-                    if (!target) {
-                        Ivar iv = class_getInstanceVariable([t class], "_target");
-                        if (iv) target = object_getIvar(t, iv);
-                    }
-                    if (!action) {
-                        Ivar iv = class_getInstanceVariable([t class], "_action");
-                        if (iv) action = [NSValue valueWithPointer:
-                            (void *)object_getIvar(t, iv)];
-                    }
                     if (ytpe_isOfficialSpeedObject(target)) official = YES;
                     if (ytpe_isYTPSpeedObject(target)) mine = YES;
                     NSString *actionName = nil;
                     if ([action isKindOfClass:[NSString class]]) actionName = action;
-                    else if (action) {
+                    else if ([action isKindOfClass:[NSValue class]]) {
                         SEL sel = (SEL)[action pointerValue];
                         if (sel) actionName = NSStringFromSelector(sel);
                     }
@@ -1268,17 +1259,36 @@ static void ytpe_addGestureRecognizer(id self, SEL _cmd, id gr) {
 static void ytpe_speedGestureNoop(id self, SEL _cmd, id arg) {}
 static void (*orig_defaultsSetInteger)(id, SEL, NSInteger, id);
 static void ytpe_defaultsSetInteger(id self, SEL _cmd, NSInteger value, id key) {
-    if ([key isEqual:@"speedIndex"]) value = 1;
+    // 1.4.8: never let the guard itself crash or recurse at launch.
+    static BOOL inGuard = NO;
+    if (!inGuard) {
+        inGuard = YES;
+        @try {
+            if ([key isKindOfClass:[NSString class]] &&
+                [key isEqualToString:@"speedIndex"]) value = 1;
+        } @catch (__unused NSException *e) {}
+        inGuard = NO;
+    }
     if (orig_defaultsSetInteger) orig_defaultsSetInteger(self, _cmd, value, key);
 }
 static void (*orig_defaultsSetObject)(id, SEL, id, id);
 static void ytpe_defaultsSetObject(id self, SEL _cmd, id value, id key) {
-    if ([key isEqual:@"speedIndex"]) value = @1;
+    static BOOL inGuard = NO;
+    if (!inGuard) {
+        inGuard = YES;
+        @try {
+            if ([key isKindOfClass:[NSString class]] &&
+                [key isEqualToString:@"speedIndex"]) value = @1;
+        } @catch (__unused NSException *e) {}
+        inGuard = NO;
+    }
     if (orig_defaultsSetObject) orig_defaultsSetObject(self, _cmd, value, key);
 }
 static void ytpe_setSeekAnywherePan(id self, SEL _cmd, id recognizer) {
     @try {
-        if (recognizer && [self isKindOfClass:[UIView class]]) {
+        if (recognizer && [self isKindOfClass:[UIView class]] &&
+            [recognizer isKindOfClass:[UIGestureRecognizer class]] &&
+            [(UIGestureRecognizer *)recognizer view] == nil) {
             [(UIView *)self addGestureRecognizer:recognizer];
         }
     } @catch (__unused NSException *e) {}
@@ -1369,21 +1379,13 @@ static void YTPEInstallOfficialNewBottomUI(void) {
             @"YTHotConfigIosClientGlobalConfigImpl",
             @"YTAppConfig",
         ];
+        // 1.4.8: minimal forcing. 1.4.7 forced 14 flags (top bar,
+        // height, opacity, icon refresh...) whose inconsistent
+        // combination may crash the official UI at launch. Only the
+        // pivot-bar gate itself is forced now.
         NSArray<NSString *> *selectors = @[
             @"mainAppCoreClientEnableModernIaFrostedPivotBar",
-            @"mainAppCoreClientEnableModernIaFrostedBottomBar",
-            @"mainAppCoreClientEnableModernIaFrostedTopBar",
-            @"mainAppCoreClientEnableModernIaTopAndBottomBarIconRefresh",
-            @"mainAppCoreClientEnableModernIaOpacityPivotBar",
-            @"mainAppCoreClientEnableModernIaBottomBarHeightChange",
-            @"enableModernIaFrostedPivotBar",
-            @"enableModernIaFrostedBottomBar",
-            @"enableModernIaFrostedTopBar",
-            @"enableModernIaTopAndBottomBarIconRefresh",
-            @"enableModernIaOpacityPivotBar",
             @"isFrostedPivotBarPermitted",
-            @"enableBottomNavFrosting",
-            @"modernIaFrostedTopBarEnabled",
         ];
         for (NSString *name in classes) {
             Class c = NSClassFromString(name);
@@ -1392,9 +1394,10 @@ static void YTPEInstallOfficialNewBottomUI(void) {
                 SEL sel = NSSelectorFromString(selName);
                 Method m = class_getInstanceMethod(c, sel);
                 if (!m) continue;
-                // Only override BOOL-returning getters.
+                // Only override verified no-arg BOOL getters.
                 const char *types = method_getTypeEncoding(m);
-                if (types && (types[0] == 'B' || types[0] == 'c')) {
+                if (types && (types[0] == 'B' || types[0] == 'c') &&
+                    method_getNumberOfArguments(m) == 2) {
                     YTPESwizzle(c, sel, (IMP)ytpe_returnYES, NO);
                 }
             }
