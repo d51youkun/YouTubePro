@@ -1,0 +1,26 @@
+name: Attach release asset
+on:
+  workflow_dispatch:
+    inputs:
+      asset_url:
+        description: Direct URL of the asset file
+        required: true
+      tag:
+        description: Release tag
+        required: true
+      asset_name:
+        description: Asset file name
+        required: true
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -L --fail -o "${{ inputs.asset_name }}" "${{ inputs.asset_url }}"
+          ls -la "${{ inputs.asset_name }}"
+          gh release upload "${{ inputs.tag }}" "${{ inputs.asset_name }}" --clobber --repo "${{ github.repository }}"
