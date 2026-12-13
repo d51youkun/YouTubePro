@@ -1177,6 +1177,67 @@ static void YTPEInstallCompatShims(void) {
     }
 }
 
+#pragma mark - Official hold-to-2x (disable YTLite speed gestures)
+// YTLite installs its own long-press/pan speed gestures (YTPSpeedMaster /
+// YTPSpeedControlView, "Increase Shorts playback rate" / "Adjust speed by
+// gestures"), which swallow the official edge long-press 2x + swipe-down
+// lock in Shorts and the player. Disable those recognizers so the stock
+// gesture wins. Speed menu (0.25-10x) is unaffected.
+static void (*orig_addGestureRecognizer)(id, SEL, id);
+static BOOL ytpe_isYTPSpeedObject(id obj) {
+    if (!obj) return NO;
+    NSString *name = NSStringFromClass([obj class]);
+    return [name hasPrefix:@"YTPSpeed"] || [name isEqualToString:@"DVNLongPressDelegate"];
+}
+static void ytpe_addGestureRecognizer(id self, SEL _cmd, id gr) {
+    @try {
+        if ([gr isKindOfClass:[UILongPressGestureRecognizer class]] ||
+            [gr isKindOfClass:[UIPanGestureRecognizer class]]) {
+            BOOL mine = ytpe_isYTPSpeedObject(gr) ||
+                        ytpe_isYTPSpeedObject([(UIGestureRecognizer *)gr delegate]);
+            if (!mine) {
+                NSArray *targets = nil;
+                @try { targets = [gr valueForKey:@"_targets"]; } @catch (__unused NSException *e) {}
+                for (id t in targets) {
+                    id target = nil;
+                    @try { target = [t valueForKey:@"_target"]; } @catch (__unused NSException *e) {}
+                    if (ytpe_isYTPSpeedObject(target)) { mine = YES; break; }
+                }
+            }
+            if (mine) [(UIGestureRecognizer *)gr setEnabled:NO];
+        }
+    } @catch (__unused NSException *e) {}
+    if (orig_addGestureRecognizer) orig_addGestureRecognizer(self, _cmd, gr);
+}
+static void ytpe_speedGestureNoop(id self, SEL _cmd, id arg) {}
+static void YTPEInstallSpeedGestureFix(void) {
+    orig_addGestureRecognizer = (void *)YTPESwizzle([UIView class],
+        @selector(addGestureRecognizer:), (IMP)ytpe_addGestureRecognizer, NO);
+    for (NSString *name in @[@"YTPSpeedMaster", @"YTPSpeedControlView"]) {
+        Class c = NSClassFromString(name);
+        if (!c) continue;
+        for (NSString *selName in @[@"speedmasterDidLongPressWithRecognizer:",
+                                    @"handleLongPress:", @"handlePanGesture:"]) {
+            SEL sel = NSSelectorFromString(selName);
+            if (class_getInstanceMethod(c, sel)) {
+                YTPESwizzle(c, sel, (IMP)ytpe_speedGestureNoop, NO);
+            }
+        }
+    }
+    // Force YTLite gesture-speed settings off once (official gesture wins).
+    @try {
+        NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kSuite];
+        if (defaults && ![defaults boolForKey:@"__ytpe_speed_gesture_v1"]) {
+            for (NSString *key in @[@"adjustByFinger", @"speedByLongTap",
+                                    @"holdToSpeed", @"preserveSpeed"]) {
+                [defaults setBool:NO forKey:key];
+            }
+            [defaults setBool:YES forKey:@"__ytpe_speed_gesture_v1"];
+            [defaults synchronize];
+        }
+    } @catch (__unused NSException *e) {}
+}
+
 #pragma mark - Constructor
 
 __attribute__((constructor))
@@ -1184,6 +1245,7 @@ static void YTPEInit(void) {
     @autoreleasepool {
         YTPEApplyDefaults();
         YTPEInstallCompatShims();
+        YTPEInstallSpeedGestureFix();
 
         Method m1 = class_getInstanceMethod([NSBundle class],
             @selector(localizedStringForKey:value:table:));
