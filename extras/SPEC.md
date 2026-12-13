@@ -47,3 +47,11 @@
   ボタン表示/非表示、速度0.25-10x、バックグラウンド再生、
   ダイナミックアイランド強い非表示
 - 設定suiteはcom.dvntm.ytlite互換（plistデフォルト36キー有効）
+
+## 1.2.1（2026-12-13）
+- 1.2.0起動クラッシュ修正：YTLiteロードコマンド無効化時に作った
+  LC_RPATH '@executable_path/Frameworks' が既存rpathと重複し、
+  dyldが duplicate LC_RPATH でdlopenを拒否していた。
+- パッケージ処理は extras/package.py を使うこと。ロードコマンドは
+  変換でなく除去（後続を詰める）し、全Mach-OのLC_RPATH重複を
+  自動で除去する。今後のビルドでも必ずこの処理を通す。
