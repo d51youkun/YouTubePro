@@ -30,7 +30,7 @@ static NSString *YTPEInfoValue(NSString *key, NSString *fallback) {
 }
 static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.24.3"); }
 static NSString *YTPEYTPlusVersion(void) { return YTPEInfoValue(@"YTPEYTPlusVersion", @"5.2.2"); }
-static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.4.0"); }
+static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.4.1"); }
 static NSString *const kDevName = @"夏村洋平";
 
 #pragma mark - Developer name replacement
@@ -1209,12 +1209,46 @@ static void ytpe_labelSetText(id self, SEL _cmd, NSString *text) {
     if (orig_labelSetText) orig_labelSetText(self, _cmd, YTPEFixTweakLabel(text));
 }
 
+
+#pragma mark - 21.49.5 compatibility shims (YTVideoOverlay)
+// YTVideoOverlay (built for 21.24.3) calls -enterFullscreenButton /
+// -exitFullscreenButton on YTInlinePlayerBarContainerView; those were
+// removed/renamed in 21.49.5 (now enterExitFullscreenButton), causing
+// unrecognized-selector crash. Shim them back.
+static id ytpe_enterFullscreenButton(id self, SEL _cmd) {
+    SEL alt = NSSelectorFromString(@"enterExitFullscreenButton");
+    if ([self respondsToSelector:alt]) {
+        return ((id (*)(id, SEL))objc_msgSend)(self, alt);
+    }
+    return nil;
+}
+static id ytpe_exitFullscreenButton(id self, SEL _cmd) {
+    SEL alt = NSSelectorFromString(@"enterExitFullscreenButton");
+    if ([self respondsToSelector:alt]) {
+        return ((id (*)(id, SEL))objc_msgSend)(self, alt);
+    }
+    return nil;
+}
+static void YTPEInstallCompatShims(void) {
+    Class cls = NSClassFromString(@"YTInlinePlayerBarContainerView");
+    if (!cls) return;
+    if (!class_getInstanceMethod(cls, @selector(enterFullscreenButton))) {
+        class_addMethod(cls, @selector(enterFullscreenButton),
+            (IMP)ytpe_enterFullscreenButton, "@@:");
+    }
+    if (!class_getInstanceMethod(cls, @selector(exitFullscreenButton))) {
+        class_addMethod(cls, @selector(exitFullscreenButton),
+            (IMP)ytpe_exitFullscreenButton, "@@:");
+    }
+}
+
 #pragma mark - Constructor
 
 __attribute__((constructor))
 static void YTPEInit(void) {
     @autoreleasepool {
         YTPEApplyDefaults();
+        YTPEInstallCompatShims();
 
         Method m1 = class_getInstanceMethod([NSBundle class],
             @selector(localizedStringForKey:value:table:));
