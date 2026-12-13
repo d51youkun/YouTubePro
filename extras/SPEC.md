@@ -20,7 +20,10 @@
 - YouTube Premium の宣伝・広告無し
 - ユーザー提供 plist（com.dvntm.ytlite、36キー）をデフォルト設定に
   （set-if-absent、手動変更を上書きしない）
-- ダイナミックアイランド非表示（Now Playing 情報の抑制）
+- ダイナミックアイランド非表示（1.0.6で強化：MPNowPlayingInfoCenterの
+  情報＋再生状態、MPNowPlayingSession、MPRemoteCommandCenter無効化、
+  AVPlayerItem外部メタデータ、YouTube側now-playing observerを全部遮断、
+  Info.plistでLive Activity無効、定期クリア。リモコン操作は無効になる）
 - ダウンロードは写真アプリのみ保存（成功後に本体側削除。
   音声は写真に入らないため本体に残る）
 - リキッドガラス／タブバー整形は入れない
