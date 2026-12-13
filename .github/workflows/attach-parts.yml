@@ -1,0 +1,29 @@
+name: Attach release asset from parts
+on:
+  workflow_dispatch:
+    inputs:
+      urls:
+        description: Space-separated part URLs in order
+        required: true
+      tag:
+        required: true
+      asset_name:
+        required: true
+      sha256:
+        required: true
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts, join, verify, attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          : > "${{ inputs.asset_name }}"
+          for u in ${{ inputs.urls }}; do curl -L --fail "$u" >> "${{ inputs.asset_name }}"; done
+          ls -la "${{ inputs.asset_name }}"
+          echo "${{ inputs.sha256 }}  ${{ inputs.asset_name }}" | sha256sum -c -
+          gh release upload "${{ inputs.tag }}" "${{ inputs.asset_name }}" --clobber --repo "${{ github.repository }}"
