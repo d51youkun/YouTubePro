@@ -29,7 +29,7 @@ static NSString *YTPEInfoValue(NSString *key, NSString *fallback) {
 }
 static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.24.3"); }
 static NSString *YTPEYTPlusVersion(void) { return YTPEInfoValue(@"YTPEYTPlusVersion", @"5.2.2"); }
-static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.1.0"); }
+static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.3.0"); }
 static NSString *const kDevName = @"夏村洋平";
 
 #pragma mark - Developer name replacement
@@ -199,8 +199,8 @@ static NSString *YTPEFixBrandingLabel(NSString *text) {
     if (![text isKindOfClass:[NSString class]] || text.length == 0) return text;
     if ([text hasPrefix:@"YouTube Plus:"] || [text hasPrefix:@"YouTubePlus:"] ||
         [text hasPrefix:@"YTPlus:"] || [text hasPrefix:@"YTLite:"]) {
-        return [NSString stringWithFormat:@"YouTubePro: %@ (YTPlus %@) \u2022 YouTube: %@",
-                YTPEModVersion(), YTPEYTPlusVersion(), YTPEBaseVersion()];
+        return [NSString stringWithFormat:@"YouTubePro: %@ \u2022 YouTube: %@",
+                YTPEModVersion(), YTPEBaseVersion()];
     }
     if ([text isEqualToString:@"YouTube Plus"] || [text isEqualToString:@"YouTubePlus"] ||
         [text isEqualToString:@"YouTube Plus 設定"] || [text isEqualToString:@"YouTubePlus 設定"]) {
@@ -220,7 +220,7 @@ static void YTPEApplyDefaults(void) {
         for (NSString *stale in @[@"oldYTUI", @"extraSpeedOptions", @"downloadManager"]) {
             [defaults removeObjectForKey:stale];
         }
-        NSString *marker = @"__ytpe_defaults_v4";
+        NSString *marker = @"__ytpe_defaults_v5";
         if ([defaults boolForKey:marker]) {
             [defaults synchronize];
             return;
@@ -753,6 +753,17 @@ static void ytpe_layoutSubviews4(id self, SEL _cmd) {
     ((UIView *)self).hidden = YES;
 }
 
+
+#pragma mark - Settings item factory: drop support/developer rows
+
+static id (*orig_itemWithTitle)(id, SEL, NSString *, NSString *, id, id);
+static id ytpe_itemWithTitle(id self, SEL _cmd, NSString *title, NSString *aid, id detail, id select) {
+    if (YTPEIsSupportTitle(title)) {
+        return orig_itemWithTitle(self, _cmd, nil, aid, nil, nil);
+    }
+    return orig_itemWithTitle(self, _cmd, YTPERebrand(title), aid, detail, select);
+}
+
 #pragma mark - Dynamic Island / Now Playing suppression (strong)
 
 static void (*orig_npSetInfo)(id, SEL, id);
@@ -850,6 +861,12 @@ static void YTPEInit(void) {
             orig_actionWithTitle = (void *)YTPESwizzle(cls,
                 @selector(actionWithTitle:iconImage:secondaryIconImage:accessibilityIdentifier:handler:),
                 (IMP)ytpe_actionWithTitle, YES);
+        }
+
+        if ((cls = NSClassFromString(@"YTSettingsSectionItem"))) {
+            orig_itemWithTitle = (void *)YTPESwizzle(cls,
+                @selector(itemWithTitle:accessibilityIdentifier:detailTextBlock:selectBlock:),
+                (IMP)ytpe_itemWithTitle, YES);
         }
         // Ads: hide only, no paging manipulation. No tab bar changes.
         if ((cls = NSClassFromString(@"YTShortsAdsContentPresenterView"))) {
