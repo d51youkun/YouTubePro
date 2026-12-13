@@ -894,8 +894,8 @@ static id ytpe_rootTable(id self, SEL _cmd) {
 static void YTPEStylePivotBar(UIView *bar) {
     @try {
         if (!bar || bar.bounds.size.width < 100 || bar.bounds.size.height < 30) return;
-        static const void *kGlassKey = &kGlassKey;
-        UIVisualEffectView *glass = objc_getAssociatedObject(bar, kGlassKey);
+        static char kGlassKey;
+        UIVisualEffectView *glass = objc_getAssociatedObject(bar, &kGlassKey);
         CGFloat height = MIN(bar.bounds.size.height, 62.0);
         CGRect frame = CGRectMake(14, 2, bar.bounds.size.width - 28, height - 4);
         if (!glass) {
@@ -916,7 +916,7 @@ static void YTPEStylePivotBar(UIView *bar) {
             glass.layer.shadowOpacity = 0.25;
             glass.layer.shadowRadius = 12;
             glass.layer.shadowOffset = CGSizeMake(0, 4);
-            objc_setAssociatedObject(bar, kGlassKey, glass,
+            objc_setAssociatedObject(bar, &kGlassKey, glass,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [bar insertSubview:glass atIndex:0];
             bar.backgroundColor = [UIColor clearColor];
