@@ -77,19 +77,46 @@ static NSString *YTPEHardcodedJP(NSString *text) {
 }
 
 static BOOL YTPEIsSupportTitle(NSString *title) {
-    if (![title isKindOfClass:[NSString class]]) return NO;
-    static NSSet<NSString *> *titles = nil;
+    if (![title isKindOfClass:[NSString class]] || title.length == 0) return NO;
+    static NSArray<NSString *> *needles = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        titles = [NSSet setWithArray:@[
+        needles = @[
             @"Support development", @"開発を支援",
             @"Contributors", @"貢献者",
             @"Open source libraries", @"オープンソースライブラリ",
-            @"My Telegram channel", @"Telegram チャンネル",
-            @"Donate", @"寄付",
-        ]];
+            @"Telegram", @"Donate", @"寄付",
+            @"Dayanch96", @"dayanch96", @"dvntm",
+            @"GitHub リポジトリ", @"GitHub repository", @"GitHub Repository",
+            @"特別な感謝", @"Special thanks", @"Special Thanks",
+            @"謝辞", @"Acknowledgements", @"Acknowledgments",
+        ];
     });
-    return [titles containsObject:title];
+    for (NSString *n in needles) {
+        if ([title containsString:n]) return YES;
+    }
+    return NO;
+}
+
+static BOOL YTPEIsSupportSection(NSString *title) {
+    if (![title isKindOfClass:[NSString class]] || title.length == 0) return NO;
+    for (NSString *n in @[@"開発者", @"謝辞", @"Developer", @"Acknowledgements",
+                          @"Acknowledgments", @"Credits", @"About the developer"]) {
+        if ([title containsString:n]) return YES;
+    }
+    return NO;
+}
+
+// Rebrand any label text: titles, footer, settings entry.
+static NSString *YTPEFixLabelText(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || text.length == 0) return text;
+    if ([text containsString:@"YouTube Plus:"] || [text containsString:@"YouTubePlus:"] ||
+        [text containsString:@"YTPlus:"]) {
+        return @"YouTubePro: 1.0.3 \u2022 YouTube: 21.43.5";
+    }
+    NSString *r = YTPERebrand(text);
+    r = [r stringByReplacingOccurrencesOfString:@"YouTubePro 設定" withString:@"YouTubePro 設定"];
+    return r;
 }
 
 #pragma mark - Default settings (user's plist)
@@ -103,7 +130,7 @@ static void YTPEApplyDefaults(void) {
         for (NSString *stale in @[@"oldYTUI", @"extraSpeedOptions", @"downloadManager"]) {
             [defaults removeObjectForKey:stale];
         }
-        NSString *marker = @"__ytpe_defaults_v2";
+        NSString *marker = @"__ytpe_defaults_v3";
         if ([defaults boolForKey:marker]) {
             [defaults synchronize];
             return;
@@ -150,6 +177,12 @@ static void YTPEApplyDefaults(void) {
             if ([defaults objectForKey:key] == nil) {
                 [defaults setObject:values[key] forKey:key];
             }
+        }
+        // Ad removal: force on (candidate key names; unknown keys harmless).
+        for (NSString *key in @[@"removeAds", @"noAds", @"hideAds", @"blockAds",
+                                @"adBlock", @"removeShortsAds", @"shortsNoAds",
+                                @"noShortsAds", @"hideShortsAds"]) {
+            [defaults setBool:YES forKey:key];
         }
         [defaults setBool:YES forKey:@"hasShownWelcome"];
         [defaults setBool:YES forKey:marker];
@@ -244,12 +277,35 @@ static void YTPEHidePromoContainer(UIView *view) {
     } @catch (__unused NSException *e) {}
 }
 
+static void YTPEHideAncestorCell(UIView *view) {
+    UIView *candidate = view;
+    for (int i = 0; i < 10 && candidate; i++) {
+        if ([candidate isKindOfClass:[UITableViewCell class]] ||
+            [candidate isKindOfClass:[UICollectionViewCell class]]) {
+            candidate.hidden = YES;
+            candidate.alpha = 0;
+            return;
+        }
+        candidate = candidate.superview;
+    }
+}
+
 static void YTPEScanForPromos(UIView *view, int depth) {
-    if (!view || depth > 12 || view.hidden) return;
+    if (!view || depth > 14) return;
     @try {
-        if ([view isKindOfClass:[UILabel class]]) {
-            NSString *text = [(UILabel *)view text];
-            if (YTPEIsPremiumPromoText(text)) YTPEHidePromoContainer(view);
+        if ([view isKindOfClass:[UILabel class]] && !view.hidden) {
+            UILabel *label = (UILabel *)view;
+            NSString *text = label.text;
+            if ([text isKindOfClass:[NSString class]] && text.length > 0) {
+                if (YTPEIsSupportTitle(text) ||
+                    [text isEqualToString:@"開発者"] || [text isEqualToString:@"謝辞"]) {
+                    YTPEHideAncestorCell(view);
+                } else {
+                    NSString *fixed = YTPEFixLabelText(text);
+                    if (fixed && ![fixed isEqualToString:text]) label.text = fixed;
+                    if (YTPEIsPremiumPromoText(text)) YTPEHidePromoContainer(view);
+                }
+            }
         }
         for (UIView *sub in view.subviews) YTPEScanForPromos(sub, depth + 1);
     } @catch (__unused NSException *e) {}
@@ -280,6 +336,11 @@ static void YTPESaveVideoToPhotos(NSURL *url, NSString *signature) {
         } completionHandler:^(BOOL success, NSError *error) {
             [YTPESeenFiles() addObject:signature];
             YTPESaveSeen();
+            // Photos-only downloads: remove the in-app file only after a
+            // successful Photos save. On failure keep it (retry/manual).
+            if (success) {
+                [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+            }
         }];
     };
     PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
@@ -306,9 +367,9 @@ static void YTPEScanDownloads(void) {
     @try {
         NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:kSuite];
         BOOL initialized = [d boolForKey:@"__ytpe_photos_init"];
-        // YTPlus keeps downloads for its Downloads tab; also copy each new
-        // video to Photos. Copy-only (creationRequestForAssetFromVideoAtFileURL
-        // never moves/deletes), so the Downloads-tab file always remains.
+        // Photos-only downloads: save each new video to Photos, then delete
+        // the in-app file on success (see completion handler). Audio files
+        // are not scanned and remain in-app.
         // Scan Documents and Library/Application Support: download storage
         // location varies by YTPlus version/method (AV1 vs other).
         NSMutableArray<NSString *> *roots = [NSMutableArray array];
@@ -353,43 +414,53 @@ static void YTPEScanDownloads(void) {
     } @catch (__unused NSException *e) {}
 }
 
-#pragma mark - Floating tab bar -> old style
+#pragma mark - Tab bar -> floating Liquid Glass pill
 
-%group YTPEFloatingBar
-%hook YTFloatingPivotBarView
-- (void)layoutSubviews {
-    %orig;
+static void YTPEHideBarLabels(UIView *view, int depth) {
+    if (!view || depth > 6) return;
+    if ([view isKindOfClass:[UILabel class]]) {
+        ((UILabel *)view).hidden = YES;
+        return;
+    }
+    // Hide hairline separators.
+    if (view.bounds.size.height > 0 && view.bounds.size.height <= 1.0 &&
+        view.bounds.size.width > 100) {
+        view.hidden = YES;
+    }
+    for (UIView *sub in view.subviews) YTPEHideBarLabels(sub, depth + 1);
+}
+
+static void YTPEGlassifyBar(UIView *bar) {
     @try {
         static BOOL adjusting = NO;
         if (adjusting) return;
-        UIView *bar = (UIView *)self;
         UIView *superview = bar.superview;
         if (!superview) return;
-        CGFloat containerWidth = superview.bounds.size.width;
+        CGFloat h = bar.bounds.size.height;
+        CGFloat w = bar.bounds.size.width;
+        if (h < 36 || h > 110 || w < 200) return;
         CGFloat screenWidth = UIScreen.mainScreen.bounds.size.width;
-        if (containerWidth < screenWidth * 0.9) return;
-        if (bar.bounds.size.height <= 0) return;
+        BOOL fullWidth = (w >= screenWidth * 0.9);
         adjusting = YES;
-        // Liquid Glass: keep floating rounded pill, translucent blur,
-        // light border/highlight, soft shadow. Do not change frame/layout.
-        CGFloat radius = bar.bounds.size.height / 2.0;
+        CGFloat radius = h / 2.0;
+        bar.backgroundColor = [UIColor clearColor];
         bar.layer.cornerRadius = radius;
         bar.layer.cornerCurve = kCACornerCurveContinuous;
         bar.layer.borderWidth = 0.5;
-        bar.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+        BOOL dark = (bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+        bar.layer.borderColor = [UIColor colorWithWhite:(dark ? 1.0 : 0.0)
+                                                  alpha:(dark ? 0.35 : 0.18)].CGColor;
         bar.layer.shadowColor = [UIColor blackColor].CGColor;
-        bar.layer.shadowOpacity = 0.25;
-        bar.layer.shadowRadius = 16.0;
-        bar.layer.shadowOffset = CGSizeMake(0, 6);
-        bar.backgroundColor = [UIColor clearColor];
-        // Insert/reuse a glass backdrop as the bottom-most subview.
+        bar.layer.shadowOpacity = dark ? 0.35 : 0.18;
+        bar.layer.shadowRadius = 18.0;
+        bar.layer.shadowOffset = CGSizeMake(0, 8);
+        bar.clipsToBounds = NO;
         static const void *kGlassKey = &kGlassKey;
         UIView *glass = objc_getAssociatedObject(bar, kGlassKey);
         if (!glass || glass.superview != bar) {
             UIVisualEffect *effect = nil;
             Class glassCls = NSClassFromString(@"UIGlassEffect");
             if (glassCls && [glassCls instancesRespondToSelector:@selector(initWithStyle:)]) {
-                // UIGlassEffectStyleRegular == 0
                 effect = [[glassCls alloc] initWithStyle:0];
             }
             if (!effect) {
@@ -407,8 +478,110 @@ static void YTPEScanDownloads(void) {
         glass.layer.cornerCurve = kCACornerCurveContinuous;
         glass.clipsToBounds = YES;
         [bar sendSubviewToBack:glass];
+        // Icon-only like current real YouTube.
+        for (UIView *sub in bar.subviews) {
+            if (sub != glass) YTPEHideBarLabels(sub, 0);
+        }
+        // Old full-width bar -> floating pill via transform (no constraint
+        // fighting; taps follow the transform). Inset sides + lift up.
+        if (fullWidth) {
+            CGFloat targetWidth = MIN(screenWidth - 32.0, 560.0);
+            CGFloat scaleX = targetWidth / w;
+            if (scaleX < 0.7) scaleX = 0.7;
+            if (scaleX > 1.0) scaleX = 1.0;
+            CGAffineTransform t = CGAffineTransformMakeScale(scaleX, 1.0);
+            t = CGAffineTransformTranslate(t, 0, -12.0);
+            if (!CGAffineTransformEqualToTransform(bar.transform, t)) {
+                bar.transform = t;
+            }
+        }
         adjusting = NO;
     } @catch (__unused NSException *e) {}
+}
+
+%group YTPEFloatingBar
+%hook YTFloatingPivotBarView
+- (void)layoutSubviews {
+    %orig;
+    YTPEGlassifyBar((UIView *)self);
+}
+%end
+%end
+
+%group YTPEPivotBar
+%hook YTPivotBarView
+- (void)layoutSubviews {
+    %orig;
+    YTPEGlassifyBar((UIView *)self);
+}
+%end
+%end
+
+#pragma mark - Shorts / feed ads
+
+static void YTPEHideAdView(UIView *view) {
+    @try {
+        view.hidden = YES;
+        view.alpha = 0;
+        view.userInteractionEnabled = NO;
+    } @catch (__unused NSException *e) {}
+}
+
+static void YTPESkipShortsAd(UIView *view) {
+    @try {
+        static const void *kSkippedKey = &kSkippedKey;
+        if (objc_getAssociatedObject(view, kSkippedKey)) return;
+        UIView *candidate = view.superview;
+        UIScrollView *scroll = nil;
+        for (int i = 0; i < 12 && candidate; i++) {
+            if ([candidate isKindOfClass:[UIScrollView class]]) {
+                scroll = (UIScrollView *)candidate;
+                break;
+            }
+            candidate = candidate.superview;
+        }
+        if (!scroll || !scroll.pagingEnabled) return;
+        objc_setAssociatedObject(view, kSkippedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            @try {
+                CGFloat pageH = scroll.bounds.size.height;
+                if (pageH <= 0) return;
+                CGFloat maxY = scroll.contentSize.height - pageH;
+                CGFloat nextY = scroll.contentOffset.y + pageH;
+                if (nextY <= maxY + 1.0) {
+                    [scroll setContentOffset:CGPointMake(scroll.contentOffset.x, nextY)
+                                    animated:YES];
+                }
+            } @catch (__unused NSException *e) {}
+        });
+    } @catch (__unused NSException *e) {}
+}
+
+%group YTPEAds
+%hook YTShortsAdsContentPresenterView
+- (void)layoutSubviews {
+    %orig;
+    YTPEHideAdView((UIView *)self);
+    YTPESkipShortsAd((UIView *)self);
+}
+%end
+%hook YTAppCompanionAdCell
+- (void)layoutSubviews {
+    %orig;
+    YTPEHideAdView((UIView *)self);
+}
+%end
+%hook YTCompanionAdCell
+- (void)layoutSubviews {
+    %orig;
+    YTPEHideAdView((UIView *)self);
+}
+%end
+%hook YTAdsWebViewCell
+- (void)layoutSubviews {
+    %orig;
+    YTPEHideAdView((UIView *)self);
 }
 %end
 %end
@@ -478,17 +651,36 @@ static void YTPEAddSpeedOptions(id controller) {
 %end
 %end
 
+static BOOL YTPEItemIsSupport(id item) {
+    @try {
+        for (NSString *key in @[@"title", @"text", @"name", @"accessibilityLabel",
+                                @"detailText", @"subtitle", @"headerTitle"]) {
+            id v = nil;
+            @try { v = [item valueForKey:key]; } @catch (__unused NSException *e) {}
+            if ([v isKindOfClass:[NSString class]] && YTPEIsSupportTitle(v)) return YES;
+            if ([v isKindOfClass:[NSAttributedString class]] &&
+                YTPEIsSupportTitle([(NSAttributedString *)v string])) return YES;
+        }
+        NSString *desc = [item description];
+        if ([desc isKindOfClass:[NSString class]] && desc.length < 500 &&
+            YTPEIsSupportTitle(desc)) return YES;
+    } @catch (__unused NSException *e) {}
+    return NO;
+}
+
 #pragma mark - Support menu removal / account links / hardcoded JP
 
 %group YTPESettings
 %hook YTSettingsViewController
 - (void)setSectionItems:(NSArray *)items forCategory:(NSUInteger)category title:(NSString *)title icon:(id)icon titleDescription:(NSString *)titleDescription headerHidden:(BOOL)headerHidden {
     @try {
+        if (YTPEIsSupportSection(title)) {
+            %orig(@[], category, @"", icon, titleDescription, YES);
+            return;
+        }
         NSMutableArray *filtered = [NSMutableArray array];
         for (id item in items) {
-            NSString *itemTitle = nil;
-            @try { itemTitle = [item valueForKey:@"title"]; } @catch (__unused NSException *e) {}
-            if (YTPEIsSupportTitle(itemTitle)) continue;
+            if (YTPEItemIsSupport(item)) continue;
             [filtered addObject:item];
         }
         %orig(filtered, category, YTPEHardcodedJP(title), icon, titleDescription, headerHidden);
@@ -498,11 +690,13 @@ static void YTPEAddSpeedOptions(id controller) {
 }
 - (void)setSectionItems:(NSArray *)items forCategory:(NSUInteger)category title:(NSString *)title titleDescription:(NSString *)titleDescription headerHidden:(BOOL)headerHidden {
     @try {
+        if (YTPEIsSupportSection(title)) {
+            %orig(@[], category, @"", titleDescription, YES);
+            return;
+        }
         NSMutableArray *filtered = [NSMutableArray array];
         for (id item in items) {
-            NSString *itemTitle = nil;
-            @try { itemTitle = [item valueForKey:@"title"]; } @catch (__unused NSException *e) {}
-            if (YTPEIsSupportTitle(itemTitle)) continue;
+            if (YTPEItemIsSupport(item)) continue;
             [filtered addObject:item];
         }
         %orig(filtered, category, YTPEHardcodedJP(title), titleDescription, headerHidden);
@@ -562,6 +756,13 @@ static void YTPEAddSpeedOptions(id controller) {
         // this YouTube version (e.g. no floating tab bar on older bases).
         if (NSClassFromString(@"YTFloatingPivotBarView")) {
             %init(YTPEFloatingBar);
+        }
+        if (NSClassFromString(@"YTPivotBarView")) {
+            %init(YTPEPivotBar);
+        }
+        if (NSClassFromString(@"YTShortsAdsContentPresenterView") ||
+            NSClassFromString(@"YTAppCompanionAdCell")) {
+            %init(YTPEAds);
         }
         if (NSClassFromString(@"YTVarispeedSwitchController")) {
             %init(YTPEVarispeedA);
