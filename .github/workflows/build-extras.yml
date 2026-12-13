@@ -26,12 +26,15 @@ jobs:
             extras/YouTubeProExtras/Sponsor.m \
             extras/YouTubeProExtras/Misc.m \
             extras/YouTubeProExtras/Shorts.m \
-            -o YouTubeProExtras.dylib 2>build.log; RC=$?; cat build.log; if [ $RC -ne 0 ]; then gh release upload extras-build build.log --clobber --repo "${{ github.repository }}" || true; exit $RC; fi
+            -o YouTubeProExtras.dylib >build.log 2>&1; RC=$?; cat build.log; echo "clang rc=$RC" >> build.log; if [ $RC -ne 0 ]; then exit $RC; fi
           otool -L YouTubeProExtras.dylib
           if otool -L YouTubeProExtras.dylib | grep -qiE 'CydiaSubstrate|ellekit'; then
             echo "ERROR: substrate dependency found"; exit 1
           fi
           ls -la YouTubeProExtras.dylib
+      - name: Upload build log
+        if: always()
+        run: gh release upload extras-build build.log --clobber --repo "${{ github.repository }}" || true
       - name: Upload dylib to extras-build release
         env:
           GH_TOKEN: ${{ github.token }}
