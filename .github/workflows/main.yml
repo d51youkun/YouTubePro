@@ -265,11 +265,15 @@ jobs:
         if: ${{ inputs.enable_extras }}
         env:
           MOD_VERSION: "1.0.4"
+          BASE_VERSION: ${{ env.YT_VERSION }}
+          YTPLUS_VERSION: ${{ inputs.tweak_version }}
         run: |
           ipa="${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa"
           python3 - "$ipa" "$MOD_VERSION" <<'PYEOF'
           import os, plistlib, shutil, sys, zipfile
           src, mod_version = sys.argv[1], sys.argv[2]
+          base_version = os.environ.get("BASE_VERSION", "")
+          ytplus_version = os.environ.get("YTPLUS_VERSION", "")
           dst = src + ".tmp"
           KEY = "NSPhotoLibraryAddUsageDescription"
           MSG = "This lets YouTubePro save downloaded videos to your photo library."
@@ -282,6 +286,11 @@ jobs:
                   info["CFBundleVersion"] = mod_version
                   if n.count("/") == 2:
                       info[KEY] = MSG
+                      if base_version:
+                          info["YTPEBaseVersion"] = base_version
+                      if ytplus_version:
+                          info["YTPEYTPlusVersion"] = ytplus_version
+                      info["YTPEModVersion"] = mod_version
                   targets[n] = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
           assert targets, "Info.plist not found"
           with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
