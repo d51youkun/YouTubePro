@@ -6,6 +6,29 @@
 extern NSDictionary<NSString *, NSString *> *YTPETranslations(void);
 
 static NSString *const kSuite = @"com.dvntm.ytlite";
+
+// Packaging injects YTPEBaseVersion / YTPEYTPlusVersion / YTPEModVersion
+// into Info.plist so one extras build works on any base. Fallbacks are
+// the 1.0.4 configuration (21.43.5 / YTPlus 5.2.2).
+static NSString *YTPEInfoValue(NSString *key, NSString *fallback) {
+    // Read Info.plist from disk (cached): going through
+    // -[NSBundle infoDictionary] would recurse into our own hook.
+    static NSDictionary *rawInfo = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        @try {
+            NSString *path = [NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"Info.plist"];
+            rawInfo = [NSDictionary dictionaryWithContentsOfFile:path] ?: @{};
+        } @catch (__unused NSException *e) { rawInfo = @{}; }
+    });
+    id v = rawInfo[key];
+    if ([v isKindOfClass:[NSString class]] && [v length] > 0) return v;
+    return fallback;
+}
+static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.43.5"); }
+static NSString *YTPEYTPlusVersion(void) { return YTPEInfoValue(@"YTPEYTPlusVersion", @"5.2.2"); }
+static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.0.4"); }
 static NSString *const kDevName = @"夏村洋平";
 
 #pragma mark - Developer name replacement
@@ -71,6 +94,70 @@ static NSString *YTPEHardcodedJP(NSString *text) {
             @"Home": @"ホーム",
             @"Shorts": @"ショート",
             @"Create": @"作成",
+            @"Watch later": @"後で見る",
+            @"Save to Watch later": @"後で見るに保存",
+            @"Save to playlist": @"再生リストに保存",
+            @"Add to queue": @"キューに追加",
+            @"Not interested": @"興味なし",
+            @"Don't recommend channel": @"このチャンネルをおすすめしない",
+            @"Report": @"報告",
+            @"Block": @"ブロック",
+            @"Copy link": @"リンクをコピー",
+            @"Copy": @"コピー",
+            @"Open in Safari": @"Safariで開く",
+            @"Playback speed": @"再生速度",
+            @"Quality": @"画質",
+            @"Captions": @"字幕",
+            @"Loop": @"ループ",
+            @"Loop video": @"動画をループ",
+            @"Stats for nerds": @"詳細統計情報",
+            @"Ambient mode": @"アンビエントモード",
+            @"Stable volume": @"音量を安定化",
+            @"Voice boost": @"音声ブースト",
+            @"Sleep timer": @"スリープタイマー",
+            @"Turn off": @"オフにする",
+            @"On": @"オン",
+            @"Off": @"オフ",
+            @"More": @"その他",
+            @"Less": @"閉じる",
+            @"Show more": @"もっと見る",
+            @"Show less": @"表示を減らす",
+            @"Subscribe": @"チャンネル登録",
+            @"Unsubscribe": @"登録解除",
+            @"Join": @"メンバーになる",
+            @"Thanks": @"Thanks",
+            @"Clip": @"クリップ",
+            @"Download video": @"動画をダウンロード",
+            @"Download audio": @"音声をダウンロード",
+            @"Download thumbnail": @"サムネイルをダウンロード",
+            @"Copy video info": @"動画情報をコピー",
+            @"Save post": @"投稿を保存",
+            @"Save profile picture": @"プロフィール画像を保存",
+            @"Save comment": @"コメントを保存",
+            @"Translate": @"翻訳",
+            @"Pin": @"固定",
+            @"Unpin": @"固定解除",
+            @"Edit": @"編集",
+            @"Remove": @"削除",
+            @"Remove from Watch later": @"後で見るから削除",
+            @"Mark as watched": @"視聴済みにする",
+            @"Mark as unwatched": @"未視聴にする",
+            @"Play next in queue": @"次に再生",
+            @"Save to queue": @"キューに保存",
+            @"Clear queue": @"キューをクリア",
+            @"Shuffle": @"シャッフル",
+            @"Repeat": @"リピート",
+            @"Autoplay": @"自動再生",
+            @"Miniplayer": @"ミニプレイヤー",
+            @"Picture in picture": @"ピクチャ・イン・ピクチャ",
+            @"Background play": @"バックグラウンド再生",
+            @"Notifications": @"通知",
+            @"Account": @"アカウント",
+            @"Privacy": @"プライバシー",
+            @"Terms": @"利用規約",
+            @"Help": @"ヘルプ",
+            @"Feedback": @"フィードバック",
+            @"About": @"情報",
         };
     });
     return map[text] ?: YTPERebrand(text);
@@ -113,7 +200,8 @@ static NSString *YTPEFixBrandingLabel(NSString *text) {
     if (![text isKindOfClass:[NSString class]] || text.length == 0) return text;
     if ([text hasPrefix:@"YouTube Plus:"] || [text hasPrefix:@"YouTubePlus:"] ||
         [text hasPrefix:@"YTPlus:"] || [text hasPrefix:@"YTLite:"]) {
-        return @"YouTubePro: 1.0.4 (YTPlus 5.2.2) \u2022 YouTube: 21.43.5";
+        return [NSString stringWithFormat:@"YouTubePro: %@ (YTPlus %@) \u2022 YouTube: %@",
+                YTPEModVersion(), YTPEYTPlusVersion(), YTPEBaseVersion()];
     }
     if ([text isEqualToString:@"YouTube Plus"] || [text isEqualToString:@"YouTubePlus"] ||
         [text isEqualToString:@"YouTube Plus 設定"] || [text isEqualToString:@"YouTubePlus 設定"]) {
@@ -130,15 +218,10 @@ static void YTPEApplyDefaults(void) {
         if (!defaults) return;
         // Keys written by 1.0.0 that do not exist in YTLite 6.0 (verified
         // against the shipped dylib): remove so they can never take effect.
-        // Also remove ad keys force-written by 1.0.3 (reverted in 1.0.4).
-        for (NSString *stale in @[@"oldYTUI", @"extraSpeedOptions", @"downloadManager",
-                                  @"removeAds", @"noAds", @"hideAds", @"blockAds",
-                                  @"adBlock", @"removeShortsAds", @"shortsNoAds",
-                                  @"noShortsAds", @"hideShortsAds",
-                                  @"__ytpe_defaults_v3"]) {
+        for (NSString *stale in @[@"oldYTUI", @"extraSpeedOptions", @"downloadManager"]) {
             [defaults removeObjectForKey:stale];
         }
-        NSString *marker = @"__ytpe_defaults_v2";
+        NSString *marker = @"__ytpe_defaults_v4";
         if ([defaults boolForKey:marker]) {
             [defaults synchronize];
             return;
@@ -186,6 +269,17 @@ static void YTPEApplyDefaults(void) {
                 [defaults setObject:values[key] forKey:key];
             }
         }
+        // Shorts/feed ad removal settings (candidate key names across
+        // YTPlus 5.2/6.0; unknown keys are harmless). Set only when
+        // absent so manual user choices are respected.
+        for (NSString *key in @[@"removeAds", @"noAds", @"hideAds", @"blockAds",
+                                @"adBlock", @"removeShortsAds", @"shortsNoAds",
+                                @"noShortsAds", @"hideShortsAds",
+                                @"hideShortsAdsCards", @"shortsNoAdsCards"]) {
+            if ([defaults objectForKey:key] == nil) {
+                [defaults setBool:YES forKey:key];
+            }
+        }
         [defaults setBool:YES forKey:@"hasShownWelcome"];
         [defaults setBool:YES forKey:marker];
         [defaults synchronize];
@@ -212,14 +306,14 @@ static NSString *ytpe_localizedString(NSBundle *self, SEL _cmd, NSString *key, N
 
 #pragma mark - Version declaration (plist = mod version, process = real)
 
-static NSString *const kRealVersion = @"21.43.5";
+
 static id (*orig_objectForInfoDictionaryKey)(NSBundle *, SEL, NSString *);
 static id ytpe_objectForInfoDictionaryKey(NSBundle *self, SEL _cmd, NSString *key) {
     @try {
         if (self == NSBundle.mainBundle &&
             ([key isEqualToString:@"CFBundleShortVersionString"] ||
              [key isEqualToString:@"CFBundleVersion"])) {
-            return kRealVersion;
+            return YTPEBaseVersion();
         }
     } @catch (__unused NSException *e) {}
     return orig_objectForInfoDictionaryKey(self, _cmd, key);
@@ -230,8 +324,8 @@ static NSDictionary *ytpe_infoDictionary(NSBundle *self, SEL _cmd) {
     @try {
         if (self == NSBundle.mainBundle && info) {
             NSMutableDictionary *copy = [info mutableCopy];
-            copy[@"CFBundleShortVersionString"] = kRealVersion;
-            copy[@"CFBundleVersion"] = kRealVersion;
+            copy[@"CFBundleShortVersionString"] = YTPEBaseVersion();
+            copy[@"CFBundleVersion"] = YTPEBaseVersion();
             return copy;
         }
     } @catch (__unused NSException *e) {}
@@ -535,6 +629,62 @@ static BOOL YTPEItemIsSupport(id item) {
 %end
 %end
 
+#pragma mark - Shorts / feed ads (hide only, no paging manipulation)
+
+// Hide-only: no auto-skip, no scroll/contentOffset changes (those were
+// part of buggy 1.0.3). Class-existence guarded in the constructor.
+%group YTPEAds
+%hook YTShortsAdsContentPresenterView
+- (void)layoutSubviews {
+    %orig;
+    ((UIView *)self).hidden = YES;
+}
+%end
+%hook YTAppCompanionAdCell
+- (void)layoutSubviews {
+    %orig;
+    ((UIView *)self).hidden = YES;
+}
+%end
+%hook YTCompanionAdCell
+- (void)layoutSubviews {
+    %orig;
+    ((UIView *)self).hidden = YES;
+}
+%end
+%hook YTAdsWebViewCell
+- (void)layoutSubviews {
+    %orig;
+    ((UIView *)self).hidden = YES;
+}
+%end
+%end
+
+#pragma mark - Dynamic Island / Now Playing suppression
+
+// Suppress Now Playing info so playback does not appear in the Dynamic
+// Island (and lock screen). Audio session / background playback and
+// remote commands are untouched.
+static void YTPESuppressNowPlaying(void) {
+    @try {
+        Class cls = NSClassFromString(@"MPNowPlayingInfoCenter");
+        if (!cls) return;
+        id center = [cls performSelector:@selector(defaultCenter)];
+        if ([center respondsToSelector:@selector(setNowPlayingInfo:)]) {
+            [center performSelector:@selector(setNowPlayingInfo:) withObject:nil];
+        }
+    } @catch (__unused NSException *e) {}
+}
+
+%group YTPENowPlaying
+%hook MPNowPlayingInfoCenter
+- (void)setNowPlayingInfo:(id)info {
+    // Drop all Now Playing updates (Dynamic Island stays hidden).
+    return;
+}
+%end
+%end
+
 #pragma mark - Constructor
 
 %ctor {
@@ -562,6 +712,14 @@ static BOOL YTPEItemIsSupport(id item) {
         // Optional-class hooks: only install when the class exists in
         // this YouTube version (e.g. no floating tab bar on older bases).
         // No tab bar restyling (Liquid Glass removed per user request).
+        if (NSClassFromString(@"YTShortsAdsContentPresenterView") ||
+            NSClassFromString(@"YTAppCompanionAdCell")) {
+            %init(YTPEAds);
+        }
+        if (NSClassFromString(@"MPNowPlayingInfoCenter")) {
+            %init(YTPENowPlaying);
+            YTPESuppressNowPlaying();
+        }
         if (NSClassFromString(@"YTVarispeedSwitchController")) {
             %init(YTPEVarispeedA);
         }
