@@ -18,7 +18,7 @@ jobs:
             -fobjc-arc -O2 -dynamiclib \
             -install_name @rpath/YouTubeProExtras.dylib \
             -framework UIKit -framework Foundation -framework Photos \
-            -framework MediaPlayer -framework AVFoundation \
+            -framework MediaPlayer -framework AVFoundation -framework CoreGraphics -framework CoreMedia \
             extras/YouTubeProExtras/Tweak.m \
             extras/YouTubeProExtras/Translations.m \
             extras/YouTubeProExtras/Pro.m \
