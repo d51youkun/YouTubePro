@@ -332,22 +332,7 @@ static void YTProDownloadCurrentVideo(void) {
     [tv deselectRowAtIndexPath:ip animated:YES];
     NSDictionary *row = _sections[ip.section][@"rows"][ip.row];
     NSString *key = row[@"key"];
-    if ([key hasPrefix:@"__picker:"]) {
-        NSString *pk = [key substringFromIndex:9];
-        NSInteger idx = [YTProDefaults() integerForKey:pk];
-        NSArray *opts = row[@"options"];
-        cell.detailTextLabel.text = (idx >= 0 && idx < (NSInteger)opts.count) ? opts[idx] : @"";
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    } else if ([key hasPrefix:@"__sbcat:"]) {
-        NSString *cat = [key substringFromIndex:8];
-        NSArray *cats = [YTProDefaults() arrayForKey:@"sponsorBlockCategories"];
-        UISwitch *sw = [[UISwitch alloc] init];
-        sw.on = cats ? [cats containsObject:cat] : YES;
-        sw.tag = ip.section * 1000 + ip.row;
-        [sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = sw;
-        cell.accessoryType = UITableViewCellAccessoryNone;
-    } else if ([key isEqualToString:@"__logo"]) {
+    if ([key isEqualToString:@"__logo"]) {
         NSUserDefaults *d = YTProDefaults();
         NSInteger idx = ([d integerForKey:@"logoIndex"] + 1) % 3;
         [d setInteger:idx forKey:@"logoIndex"];
