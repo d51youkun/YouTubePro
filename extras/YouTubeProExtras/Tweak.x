@@ -1,6 +1,5 @@
 #import <UIKit/UIKit.h>
 #import <Photos/Photos.h>
-#import <MediaPlayer/MediaPlayer.h>
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -661,6 +660,8 @@ static BOOL YTPEItemIsSupport(id item) {
 %end
 
 #pragma mark - Dynamic Island / Now Playing suppression (strong, 1.0.6)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
 
 // Strong suppression: the guest runs inside AppNext2/3 and the host
 // shows a Now Playing banner in its own name, fed by whatever the
@@ -811,6 +812,8 @@ static void YTPESuppressNowPlaying(void) {
 }
 %end
 %end
+
+#pragma clang diagnostic pop
 
 #pragma mark - Constructor
 
