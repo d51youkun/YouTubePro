@@ -11,7 +11,7 @@ jobs:
       - name: Build
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 -fobjc-arc -O2 -dynamiclib -install_name @rpath/YouTubeProExtras.dylib -framework UIKit -framework Foundation -framework Photos -framework MediaPlayer -framework AVFoundation -framework QuartzCore extras/YouTubeProExtras/Tweak.m extras/YouTubeProExtras/Translations.m -o YouTubeProExtras.dylib >build.log 2>&1; RC=$?; cat build.log; echo "rc=$RC" >> build.log; exit $RC
+          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 -fobjc-arc -O2 -dynamiclib -install_name @rpath/YouTubeProExtras.dylib -framework UIKit -framework Foundation -framework Photos -framework MediaPlayer -framework AVFoundation -framework QuartzCore -framework CoreGraphics extras/YouTubeProExtras/Tweak.m extras/YouTubeProExtras/Translations.m -o YouTubeProExtras.dylib >build.log 2>&1; RC=$?; cat build.log; echo "rc=$RC" >> build.log; exit $RC
       - name: Upload log and dylib
         if: always()
         env:
