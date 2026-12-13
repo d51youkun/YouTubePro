@@ -6,11 +6,13 @@ permissions:
 jobs:
   build-extras:
     runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
       - name: Build extras dylib (plain clang, no substrate)
         run: |
-          set -euo pipefail
+          set -uo pipefail
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 \
             -fobjc-arc -O2 -dynamiclib \
@@ -24,7 +26,7 @@ jobs:
             extras/YouTubeProExtras/Sponsor.m \
             extras/YouTubeProExtras/Misc.m \
             extras/YouTubeProExtras/Shorts.m \
-            -o YouTubeProExtras.dylib
+            -o YouTubeProExtras.dylib 2>build.log; RC=$?; cat build.log; if [ $RC -ne 0 ]; then gh release upload extras-build build.log --clobber --repo "${{ github.repository }}" || true; exit $RC; fi
           otool -L YouTubeProExtras.dylib
           if otool -L YouTubeProExtras.dylib | grep -qiE 'CydiaSubstrate|ellekit'; then
             echo "ERROR: substrate dependency found"; exit 1
