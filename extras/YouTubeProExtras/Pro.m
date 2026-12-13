@@ -6,6 +6,14 @@
 
 // YouTubePro own tweak (1.1.0): replaces YTLite. Plain ObjC runtime
 // swizzling only; no CydiaSubstrate / ElleKit dependency.
+extern void YTProDLPresentManager(UIViewController *from);
+extern void YTProDLStartForVideoID(NSString *videoID, NSString *title, UIViewController *from);
+extern void YTProSponsorInstall(void);
+extern NSArray *YTProSponsorCategories(void);
+extern void YTProMiscInstall(void);
+extern NSArray *YTProMiscSettingsSpec(void);
+extern void YTProShortsInstall(void);
+extern NSArray *YTProShortsSettingsSpec(void);
 // Settings live in the com.dvntm.ytlite suite so the user's plist
 // defaults (36 keys) keep working.
 
@@ -39,14 +47,14 @@ static void YTProCaptureVideoIDFromRequest(NSURLRequest *request) {
                 if (r.location != NSNotFound && s.length > r.location + r.length + 11) {
                     NSString *vid = [s substringWithRange:
                         NSMakeRange(r.location + r.length, 11)];
-                    if (vid.length == 11) gCurrentVideoID = vid;
+                    if (vid.length == 11) { gCurrentVideoID = vid; [YTProDefaults() setObject:vid forKey:@"ytproCurrentVideoID"]; }
                 }
             }
             NSURLComponents *c = [NSURLComponents componentsWithString:url];
             for (NSURLQueryItem *q in c.queryItems) {
                 if (([q.name isEqualToString:@"v"] ||
                      [q.name isEqualToString:@"video_id"]) && q.value.length == 11) {
-                    gCurrentVideoID = q.value;
+                    { gCurrentVideoID = q.value; [YTProDefaults() setObject:q.value forKey:@"ytproCurrentVideoID"]; }
                 }
             }
         }
@@ -196,13 +204,60 @@ static void YTProDownloadCurrentVideo(void) {
             @{@"title": @"ミックスプレイリストを隠す", @"key": @"hideMixPlaylists", @"def": @YES},
         ]},
         @{@"title": @"ダウンロード", @"rows": @[
-            @{@"title": @"現在の動画を写真アプリに保存", @"key": @"__download", @"def": @NO},
+            @{@"title": @"現在の動画をダウンロード（画質選択）", @"key": @"__download", @"def": @NO},
+            @{@"title": @"ダウンロードマネージャ", @"key": @"__dlmanager", @"def": @NO},
+        ]},
+        @{@"title": @"SponsorBlock", @"rows": @[
+            @{@"title": @"SponsorBlockを有効化", @"key": @"sponsorBlock", @"def": @YES},
         ]},
         @{@"title": @"情報", @"rows": @[
-            @{@"title": @"YouTubePro 1.1.0（YouTube 21.24.3）", @"key": @"__info", @"def": @NO},
+            @{@"title": @"YouTubePro 1.2.0（YouTube 21.24.3）", @"key": @"__info", @"def": @NO},
             @{@"title": @"開発者：夏村洋平", @"key": @"__info2", @"def": @NO},
         ]},
     ];
+    NSMutableArray *all = [_sections mutableCopy];
+    @try {
+        for (NSDictionary *sec in YTProMiscSettingsSpec()) {
+            NSMutableArray *rows = [NSMutableArray array];
+            for (NSDictionary *it in sec[@"items"]) {
+                if ([it[@"type"] isEqualToString:@"picker"]) {
+                    [rows addObject:@{@"title": it[@"titleJA"] ?: it[@"key"],
+                                      @"key": [@"__picker:" stringByAppendingString:it[@"key"]],
+                                      @"options": it[@"options"] ?: @[], @"def": @NO}];
+                } else {
+                    [rows addObject:@{@"title": it[@"titleJA"] ?: it[@"key"],
+                                      @"key": it[@"key"], @"def": it[@"def"] ?: @NO}];
+                }
+            }
+            [all addObject:@{@"title": sec[@"title"] ?: @"その他", @"rows": rows}];
+        }
+        for (NSDictionary *sec in YTProShortsSettingsSpec()) {
+            NSMutableArray *rows = [NSMutableArray array];
+            for (NSDictionary *it in sec[@"items"]) {
+                if ([it[@"type"] isEqualToString:@"picker"]) {
+                    [rows addObject:@{@"title": it[@"titleJA"] ?: it[@"key"],
+                                      @"key": [@"__picker:" stringByAppendingString:it[@"key"]],
+                                      @"options": @[@"標準", @"Premium風", @"YouTubePro"],
+                                      @"def": @NO}];
+                } else if ([it[@"type"] isEqualToString:@"tabs"]) {
+                    [rows addObject:@{@"title": it[@"titleJA"] ?: it[@"key"],
+                                      @"key": @"__info", @"def": @NO}];
+                } else {
+                    [rows addObject:@{@"title": it[@"titleJA"] ?: it[@"key"],
+                                      @"key": it[@"key"], @"def": it[@"def"] ?: @NO}];
+                }
+            }
+            [all addObject:@{@"title": sec[@"title"] ?: @"ショート", @"rows": rows}];
+        }
+        NSMutableArray *sbRows = [NSMutableArray array];
+        for (NSDictionary *c in YTProSponsorCategories()) {
+            [sbRows addObject:@{@"title": c[@"titleJA"] ?: c[@"key"],
+                                @"key": [@"__sbcat:" stringByAppendingString:c[@"key"]],
+                                @"def": @YES}];
+        }
+        [all addObject:@{@"title": @"SponsorBlockカテゴリ", @"rows": sbRows}];
+    } @catch (__unused NSException *e) {}
+    _sections = all;
 }
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return _sections.count; }
@@ -222,7 +277,22 @@ static void YTProDownloadCurrentVideo(void) {
     cell.textLabel.text = row[@"title"];
     cell.accessoryView = nil;
     cell.detailTextLabel.text = nil;
-    if ([key isEqualToString:@"__logo"]) {
+    if ([key hasPrefix:@"__picker:"]) {
+        NSString *pk = [key substringFromIndex:9];
+        NSInteger idx = [YTProDefaults() integerForKey:pk];
+        NSArray *opts = row[@"options"];
+        cell.detailTextLabel.text = (idx >= 0 && idx < (NSInteger)opts.count) ? opts[idx] : @"";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if ([key hasPrefix:@"__sbcat:"]) {
+        NSString *cat = [key substringFromIndex:8];
+        NSArray *cats = [YTProDefaults() arrayForKey:@"sponsorBlockCategories"];
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = cats ? [cats containsObject:cat] : YES;
+        sw.tag = ip.section * 1000 + ip.row;
+        [sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = sw;
+        cell.accessoryType = UITableViewCellAccessoryNone;
+    } else if ([key isEqualToString:@"__logo"]) {
         NSInteger idx = [YTProDefaults() integerForKey:@"logoIndex"];
         cell.detailTextLabel.text = @[@"標準", @"Premium風", @"YouTubePro"][MIN(MAX(idx,0),2)];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -231,7 +301,7 @@ static void YTProDownloadCurrentVideo(void) {
     } else {
         UISwitch *sw = [[UISwitch alloc] init];
         sw.on = YTProBool(key, [row[@"def"] boolValue]);
-        sw.tag = ip.section * 100 + ip.row;
+        sw.tag = ip.section * 1000 + ip.row;
         [sw addTarget:self action:@selector(toggle:)
             forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = sw;
@@ -240,23 +310,64 @@ static void YTProDownloadCurrentVideo(void) {
     return cell;
 }
 - (void)toggle:(UISwitch *)sw {
-    NSDictionary *row = _sections[sw.tag / 100][@"rows"][sw.tag % 100];
-    YTProSetBool(row[@"key"], sw.on);
+    NSDictionary *row = _sections[sw.tag / 1000][@"rows"][sw.tag % 1000];
+    NSString *key = row[@"key"];
+    if ([key hasPrefix:@"__sbcat:"]) {
+        NSString *cat = [key substringFromIndex:8];
+        NSUserDefaults *d = YTProDefaults();
+        NSMutableArray *cats = [[d arrayForKey:@"sponsorBlockCategories"] mutableCopy];
+        if (!cats) {
+            cats = [NSMutableArray array];
+            for (NSDictionary *c in YTProSponsorCategories()) [cats addObject:c[@"key"]];
+        }
+        if (sw.on) { if (![cats containsObject:cat]) [cats addObject:cat]; }
+        else [cats removeObject:cat];
+        [d setObject:cats forKey:@"sponsorBlockCategories"];
+        [d synchronize];
+    } else {
+        YTProSetBool(key, sw.on);
+    }
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
     NSDictionary *row = _sections[ip.section][@"rows"][ip.row];
     NSString *key = row[@"key"];
-    if ([key isEqualToString:@"__logo"]) {
+    if ([key hasPrefix:@"__picker:"]) {
+        NSString *pk = [key substringFromIndex:9];
+        NSInteger idx = [YTProDefaults() integerForKey:pk];
+        NSArray *opts = row[@"options"];
+        cell.detailTextLabel.text = (idx >= 0 && idx < (NSInteger)opts.count) ? opts[idx] : @"";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if ([key hasPrefix:@"__sbcat:"]) {
+        NSString *cat = [key substringFromIndex:8];
+        NSArray *cats = [YTProDefaults() arrayForKey:@"sponsorBlockCategories"];
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = cats ? [cats containsObject:cat] : YES;
+        sw.tag = ip.section * 1000 + ip.row;
+        [sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = sw;
+        cell.accessoryType = UITableViewCellAccessoryNone;
+    } else if ([key isEqualToString:@"__logo"]) {
         NSUserDefaults *d = YTProDefaults();
         NSInteger idx = ([d integerForKey:@"logoIndex"] + 1) % 3;
         [d setInteger:idx forKey:@"logoIndex"];
         [d synchronize];
         [tv reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+    } else if ([key hasPrefix:@"__picker:"]) {
+        NSString *pk = [key substringFromIndex:9];
+        NSArray *opts = row[@"options"];
+        if (opts.count > 0) {
+            NSUserDefaults *d = YTProDefaults();
+            NSInteger idx = ([d integerForKey:pk] + 1) % (NSInteger)opts.count;
+            [d setInteger:idx forKey:pk];
+            [d synchronize];
+            [tv reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+        }
+    } else if ([key isEqualToString:@"__dlmanager"]) {
+        YTProDLPresentManager(self);
     } else if ([key isEqualToString:@"__download"]) {
-        [self close];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ YTProDownloadCurrentVideo(); });
+        NSString *vid = gCurrentVideoID ?: [YTProDefaults() stringForKey:@"ytproCurrentVideoID"];
+        YTProDLStartForVideoID(vid, nil, self);
     }
 }
 @end
@@ -377,6 +488,9 @@ static void YTProInit(void) {
             method_setImplementation(m2, (IMP)ytpro_dataTaskWithRequestCompletion);
         }
         YTProSetupBackgroundAudio();
+        @try { YTProSponsorInstall(); } @catch (__unused NSException *e) {}
+        @try { YTProMiscInstall(); } @catch (__unused NSException *e) {}
+        @try { YTProShortsInstall(); } @catch (__unused NSException *e) {}
         [[NSNotificationCenter defaultCenter]
             addObserverForName:UIApplicationDidEnterBackgroundNotification
                         object:nil queue:nil
