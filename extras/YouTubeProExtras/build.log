@@ -8,37 +8,4 @@ extras/YouTubeProExtras/Sponsor.m:706:33: warning: null passed to a callee that 
    64 | #define __DARWIN_NULL ((void *)0)
       |                       ^~~~~~~~~~~
 1 warning generated.
-Undefined symbols for architecture arm64:
-  "_CGAffineTransformIdentity", referenced from:
-      ___YPMRunStartupAnimation_block_invoke_4 in Misc-c581b8.o
-  "_CGAffineTransformMakeScale", referenced from:
-      ___YPMRunStartupAnimation_block_invoke_2 in Misc-c581b8.o
-  "_CGRectGetMidX", referenced from:
-      ___YTProDLStartForVideoID_block_invoke_2.574 in Download-ee1fcd.o
-      ___YTProDLShareAudioJob_block_invoke in Download-ee1fcd.o
-      ___YPMPresentSheet_block_invoke in Misc-c581b8.o
-      _ypm_presentViewController in Misc-c581b8.o
-  "_CGRectGetMidY", referenced from:
-      ___YTProDLStartForVideoID_block_invoke_2.574 in Download-ee1fcd.o
-      ___YTProDLShareAudioJob_block_invoke in Download-ee1fcd.o
-      ___YPMPresentSheet_block_invoke in Misc-c581b8.o
-      _ypm_presentViewController in Misc-c581b8.o
-  "_CGRectZero", referenced from:
-      _YTProSponsorShowToast in Sponsor-8d81cf.o
-  "_CMTimeCompare", referenced from:
-      ___71-[YTProDLManager muxJob:videoPath:audioPath:outputPath:usePassthrough:]_block_invoke_2 in Download-ee1fcd.o
-      ___71-[YTProDLManager muxJob:videoPath:audioPath:outputPath:usePassthrough:]_block_invoke_2 in Download-ee1fcd.o
-  "_CMTimeGetSeconds", referenced from:
-      _YTProSponsorTick in Sponsor-8d81cf.o
-      _YTProSponsorTick in Sponsor-8d81cf.o
-  "_CMTimeMakeWithSeconds", referenced from:
-      _YTProSponsorTick in Sponsor-8d81cf.o
-      _YTProSponsorTick in Sponsor-8d81cf.o
-  "_CMTimeRangeMake", referenced from:
-      ___71-[YTProDLManager muxJob:videoPath:audioPath:outputPath:usePassthrough:]_block_invoke_2 in Download-ee1fcd.o
-      ___71-[YTProDLManager muxJob:videoPath:audioPath:outputPath:usePassthrough:]_block_invoke_2 in Download-ee1fcd.o
-  "_kCMTimeZero", referenced from:
-      ___71-[YTProDLManager muxJob:videoPath:audioPath:outputPath:usePassthrough:]_block_invoke_2 in Download-ee1fcd.o
-      _YTProSponsorTick in Sponsor-8d81cf.o
-ld: symbol(s) not found for architecture arm64
-clang: error: linker command failed with exit code 1 (use -v to see invocation)
+clang rc=0
