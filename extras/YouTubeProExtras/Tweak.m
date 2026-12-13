@@ -30,7 +30,7 @@ static NSString *YTPEInfoValue(NSString *key, NSString *fallback) {
 }
 static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.24.3"); }
 static NSString *YTPEYTPlusVersion(void) { return YTPEInfoValue(@"YTPEYTPlusVersion", @"5.2.2"); }
-static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.4.1"); }
+static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.4.2"); }
 static NSString *const kDevName = @"夏村洋平";
 
 #pragma mark - Developer name replacement
@@ -970,30 +970,94 @@ static NSString *YTPEItemLabel(UIView *item, NSUInteger idx) {
     return idx < fallback.count ? fallback[idx] : @"";
 }
 
+static void YTPECollectPivotItems(UIView *view, NSMutableArray<UIView *> *out, int depth) {
+    if (!view || depth > 8 || view == gYTPEOwnBar) return;
+    NSString *cls = NSStringFromClass([view class]);
+    BOOL isItem = [cls containsString:@"PivotBarItemView"] ||
+                  [cls containsString:@"PivotBarStackedAvatar"];
+    if (isItem && !view.hidden && view.bounds.size.width > 10) {
+        [out addObject:view];
+        return; // do not descend into an item
+    }
+    for (UIView *sub in view.subviews) YTPECollectPivotItems(sub, out, depth + 1);
+}
+
+static void YTPEGlassLog(NSString *msg) {
+    @try {
+        static NSString *last = nil;
+        if ([last isEqualToString:msg]) return;
+        last = [msg copy];
+        NSString *dir = NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *path = [dir stringByAppendingPathComponent:@"ytpe_glass.log"];
+        NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!fh) {
+            [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        } else {
+            [fh seekToEndOfFile];
+            [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+            [fh closeFile];
+        }
+    } @catch (__unused NSException *e) {}
+}
+
 static void YTPEBuildOwnBar(UIView *origBar) {
     @try {
         UIWindow *window = origBar.window;
-        if (!window || origBar.bounds.size.width < 100) return;
-        gYTPEOrigBar = origBar;
-        NSMutableArray<UIView *> *items = [NSMutableArray array];
-        for (UIView *sub in origBar.subviews) {
-            if (YTPEIsPivotItem(sub) && !sub.hidden &&
-                ![NSStringFromClass([sub class]) containsString:@"Indicator"]) {
-                [items addObject:sub];
-            }
+        if (!window) window = UIApplication.sharedApplication.keyWindow;
+        if (!window) {
+            for (UIWindow *w in UIApplication.sharedApplication.windows)
+                if (!w.hidden && w.bounds.size.width > 100) { window = w; break; }
         }
-        [items sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
-            return a.frame.origin.x < b.frame.origin.x ? NSOrderedAscending
-                                                        : NSOrderedDescending;
-        }];
-        if (items.count < 3) return;
+        if (!window || window.bounds.size.width < 100) return;
 
-        CGRect origFrame = [origBar convertRect:origBar.bounds toView:window];
+        NSMutableArray<UIView *> *items = [NSMutableArray array];
+        if (origBar) YTPECollectPivotItems(origBar, items, 0);
+        if (items.count < 3) { // fallback: items anywhere in the window
+            [items removeAllObjects];
+            YTPECollectPivotItems(window, items, 0);
+        }
+        // Dedupe + sort by on-screen x.
+        NSMutableArray<UIView *> *uniq = [NSMutableArray array];
+        for (UIView *it in items) if (![uniq containsObject:it]) [uniq addObject:it];
+        items = uniq;
+        [items sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+            CGFloat ax = [a convertRect:a.bounds toView:window].origin.x;
+            CGFloat bx = [b convertRect:b.bounds toView:window].origin.x;
+            return ax < bx ? NSOrderedAscending : NSOrderedDescending;
+        }];
+        if (items.count > 5) items = [[items subarrayWithRange:NSMakeRange(0, 5)] mutableCopy];
+        if (items.count < 3) {
+            YTPEGlassLog([NSString stringWithFormat:@"no items (orig=%@)",
+                          origBar ? NSStringFromClass([origBar class]) : @"nil"]);
+            return;
+        }
+
+        // Hide our bar when the original is off-screen/hidden (fullscreen etc).
+        CGRect origFrame = origBar ? [origBar convertRect:origBar.bounds toView:window]
+                                   : CGRectZero;
+        BOOL origGone = origBar && (origBar.hidden ||
+            CGRectGetMinY(origFrame) > window.bounds.size.height ||
+            CGRectGetMaxY(origFrame) < window.bounds.size.height * 0.5);
+        if (origGone) {
+            gYTPEOwnBar.hidden = YES;
+            return;
+        }
+
         BOOL dark = window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
         CGFloat height = 58.0;
-        CGFloat width = MIN(window.bounds.size.width - 32.0, MAX(340.0, items.count * 96.0));
+        CGFloat width = MIN(window.bounds.size.width - 24.0,
+                            MAX(320.0, items.count * 96.0));
         CGFloat x = (window.bounds.size.width - width) / 2.0;
-        CGFloat y = CGRectGetMaxY(origFrame) - height - MAX(10.0, window.safeAreaInsets.bottom > 0 ? 6.0 : 12.0);
+        CGFloat bottomPad = MAX(10.0, window.safeAreaInsets.bottom > 0 ? 8.0 : 12.0);
+        CGFloat y = window.bounds.size.height - height - bottomPad -
+                    (window.safeAreaInsets.bottom > 0 ? window.safeAreaInsets.bottom - 12.0 : 0);
+        if (origBar && origFrame.size.height > 20 &&
+            CGRectGetMaxY(origFrame) <= window.bounds.size.height + 1) {
+            // Sit where the original bar sits, floated slightly.
+            y = MIN(y, CGRectGetMaxY(origFrame) - height - 6.0);
+        }
         CGRect frame = CGRectMake(x, y, width, height);
 
         if (!gYTPEOwnBar) {
@@ -1015,10 +1079,13 @@ static void YTPEBuildOwnBar(UIView *origBar) {
             bar.layer.shadowOpacity = 0.35;
             bar.layer.shadowRadius = 18;
             bar.layer.shadowOffset = CGSizeMake(0, 8);
+            bar.layer.zPosition = 9999;
             gYTPEOwnBar = bar;
         }
         UIVisualEffectView *bar = (UIVisualEffectView *)gYTPEOwnBar;
         if (bar.superview != window) [window addSubview:bar];
+        bar.hidden = NO;
+        bar.alpha = 1.0;
         bar.frame = frame;
         bar.layer.cornerRadius = height / 2.0;
         bar.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bar.bounds
@@ -1027,18 +1094,16 @@ static void YTPEBuildOwnBar(UIView *origBar) {
                                       : [UIColor colorWithWhite:0 alpha:0.18]).CGColor;
         [window bringSubviewToFront:bar];
 
-        // Rebuild buttons only when item set changes.
+        // Rebuild buttons when count/width changes; refresh frames always.
         static char kCountKey;
         NSNumber *prev = objc_getAssociatedObject(bar, &kCountKey);
         if (!prev || prev.unsignedIntegerValue != items.count ||
             bar.contentView.subviews.count != items.count) {
             for (UIView *sub in [bar.contentView.subviews copy]) [sub removeFromSuperview];
-            CGFloat bw = width / items.count;
             NSArray *symbols = @[@"house.fill", @"play.rectangle.fill", @"plus.circle.fill",
                                  @"play.square.stack.fill", @"person.crop.circle.fill"];
             for (NSUInteger i = 0; i < items.count; i++) {
                 YTPEOwnBarButton *btn = [YTPEOwnBarButton buttonWithType:UIButtonTypeCustom];
-                btn.frame = CGRectMake(i * bw, 0, bw, height);
                 btn.targetItem = items[i];
                 NSString *label = YTPEItemLabel(items[i], i);
                 UIImage *icon = nil;
@@ -1053,43 +1118,67 @@ static void YTPEBuildOwnBar(UIView *origBar) {
                 btn.contentEdgeInsets = UIEdgeInsetsMake(6, 0, 14, 0);
                 btn.titleEdgeInsets = UIEdgeInsetsMake(30, -28, 0, 0);
                 btn.imageEdgeInsets = UIEdgeInsetsMake(-12, 8, 0, -8);
-                [btn addTarget:[UIApplication sharedApplication]
-                        action:@selector(ytpeOwnBarTap:) forControlEvents:UIControlEventTouchUpInside];
-                // Direct block-free target: use associated trampoline below.
-                [btn removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
+                UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+                    initWithTarget:btn action:@selector(ytpeTap)];
+                [btn addGestureRecognizer:tap];
                 [bar.contentView addSubview:btn];
             }
             objc_setAssociatedObject(bar, &kCountKey, @(items.count),
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        // Refresh targets + wire taps via gesture on buttons.
+        CGFloat bw = width / items.count;
         NSUInteger i = 0;
         for (UIView *sub in bar.contentView.subviews) {
             if (![sub isKindOfClass:[YTPEOwnBarButton class]]) continue;
             YTPEOwnBarButton *btn = (YTPEOwnBarButton *)sub;
+            btn.frame = CGRectMake(i * bw, 0, bw, height);
             if (i < items.count) btn.targetItem = items[i];
-            if (btn.gestureRecognizers.count == 0) {
-                UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
-                    initWithTarget:btn action:@selector(ytpeTap)];
-                [btn addGestureRecognizer:tap];
-            }
             i++;
         }
         // Hide original bar visuals but keep it in hierarchy for taps/layout.
-        origBar.alpha = 0.01;
-        origBar.userInteractionEnabled = NO;
+        if (origBar) {
+            gYTPEOrigBar = origBar;
+            origBar.alpha = 0.01;
+            origBar.userInteractionEnabled = NO;
+        }
+        YTPEGlassLog([NSString stringWithFormat:@"shown orig=%@ items=%lu frame=%@",
+                      origBar ? NSStringFromClass([origBar class]) : @"fallback",
+                      (unsigned long)items.count, NSStringFromCGRect(frame)]);
     } @catch (__unused NSException *e) {}
 }
 
 static void YTPEScanPivotBars(UIView *view, int depth) {
-    if (!view || depth > 14) return;
-    NSString *cls = NSStringFromClass([view class]);
-    if ([cls isEqualToString:@"YTPivotBarView"] ||
-        [cls containsString:@"FloatingPivotBar"]) {
-        YTPEBuildOwnBar(view);
-        return;
-    }
-    for (UIView *sub in view.subviews) YTPEScanPivotBars(sub, depth + 1);
+    // Find the widest pivot-bar-like container near the bottom; fall back
+    // to building from items found anywhere in the window.
+    @try {
+        UIWindow *window = [view isKindOfClass:[UIWindow class]] ? (UIWindow *)view
+                                                                 : view.window;
+        if (!window || window.bounds.size.width < 100) return;
+        __block UIView *best = nil;
+        __block CGFloat bestScore = 0;
+        void (^walk)(UIView *, int) = nil;
+        void (^__weak weakWalk)(UIView *, int) = nil;
+        walk = ^(UIView *v, int d) {
+            if (!v || d > 16 || v == gYTPEOwnBar) return;
+            NSString *cls = NSStringFromClass([v class]);
+            if ([cls containsString:@"PivotBar"] &&
+                ![cls containsString:@"Item"] &&
+                ![cls containsString:@"Indicator"] &&
+                ![cls containsString:@"Avatar"] &&
+                ![cls containsString:@"Scrubber"] &&
+                v.bounds.size.width > 200 && v.bounds.size.height > 20) {
+                CGRect f = [v convertRect:v.bounds toView:window];
+                if (CGRectGetMaxY(f) > window.bounds.size.height * 0.6) {
+                    CGFloat score = v.bounds.size.width;
+                    if (score > bestScore) { bestScore = score; best = v; }
+                }
+            }
+            for (UIView *sub in v.subviews) weakWalk(sub, d + 1);
+        };
+        weakWalk = walk;
+        walk(window, 0);
+        YTPEBuildOwnBar(best);
+    } @catch (__unused NSException *e) {}
 }
 
 static void (*orig_pivotLayout)(id, SEL);
@@ -1360,11 +1449,16 @@ static void YTPEInit(void) {
             orig_rootTable = (void *)YTPESwizzle(cls, @selector(rootTable),
                 (IMP)ytpe_rootTable, NO);
         }
-        if ((cls = NSClassFromString(@"YTPivotBarView"))) {
-            orig_pivotLayout = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
-                (IMP)ytpe_pivotLayout, NO);
-            orig_pivotWindow = (void *)YTPESwizzle(cls, @selector(didMoveToWindow),
-                (IMP)ytpe_pivotWindow, NO);
+        Class swizzledBarCls = Nil;
+        for (NSString *barCls in @[@"YTPivotBarView", @"FloatingPivotBarView"]) {
+            if ((cls = NSClassFromString(barCls)) &&
+                !(swizzledBarCls && [cls isSubclassOfClass:swizzledBarCls])) {
+                swizzledBarCls = cls;
+                orig_pivotLayout = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
+                    (IMP)ytpe_pivotLayout, NO);
+                orig_pivotWindow = (void *)YTPESwizzle(cls, @selector(didMoveToWindow),
+                    (IMP)ytpe_pivotWindow, NO);
+            }
         }
 
         if ((cls = NSClassFromString(@"UILabel"))) {
