@@ -211,7 +211,7 @@ static void YTProDownloadCurrentVideo(void) {
             @{@"title": @"SponsorBlockを有効化", @"key": @"sponsorBlock", @"def": @YES},
         ]},
         @{@"title": @"情報", @"rows": @[
-            @{@"title": @"YouTubePro 1.2.0（YouTube 21.24.3）", @"key": @"__info", @"def": @NO},
+            @{@"title": @"YouTubePro 1.2.1（YouTube 21.24.3）", @"key": @"__info", @"def": @NO},
             @{@"title": @"開発者：夏村洋平", @"key": @"__info2", @"def": @NO},
         ]},
     ];
