@@ -3,6 +3,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
 
 extern NSDictionary<NSString *, NSString *> *YTPETranslations(void);
 
@@ -29,7 +30,7 @@ static NSString *YTPEInfoValue(NSString *key, NSString *fallback) {
 }
 static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.24.3"); }
 static NSString *YTPEYTPlusVersion(void) { return YTPEInfoValue(@"YTPEYTPlusVersion", @"5.2.2"); }
-static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.3.0"); }
+static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.3.1"); }
 static NSString *const kDevName = @"夏村洋平";
 
 #pragma mark - Developer name replacement
@@ -220,7 +221,7 @@ static void YTPEApplyDefaults(void) {
         for (NSString *stale in @[@"oldYTUI", @"extraSpeedOptions", @"downloadManager"]) {
             [defaults removeObjectForKey:stale];
         }
-        NSString *marker = @"__ytpe_defaults_v5";
+        NSString *marker = @"__ytpe_defaults_v6";
         if ([defaults boolForKey:marker]) {
             [defaults synchronize];
             return;
@@ -243,7 +244,6 @@ static void YTPEApplyDefaults(void) {
             @"noContentWarning": @YES,
             @"noPromotionCards": @YES,
             @"noWatermarks": @YES,
-            @"playbackRate": @3.0,
             @"playerNoHype": @YES,
             @"playerNoRemix": @YES,
             @"playerNoReport": @YES,
@@ -278,6 +278,9 @@ static void YTPEApplyDefaults(void) {
             if ([defaults objectForKey:key] == nil) {
                 [defaults setBool:YES forKey:key];
             }
+        }
+        if ([defaults floatForKey:@"playbackRate"] == 3.0f) {
+            [defaults removeObjectForKey:@"playbackRate"];
         }
         [defaults setBool:YES forKey:@"hasShownWelcome"];
         [defaults setBool:YES forKey:marker];
