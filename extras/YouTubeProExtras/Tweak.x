@@ -26,9 +26,9 @@ static NSString *YTPEInfoValue(NSString *key, NSString *fallback) {
     if ([v isKindOfClass:[NSString class]] && [v length] > 0) return v;
     return fallback;
 }
-static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.43.5"); }
+static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.24.3"); }
 static NSString *YTPEYTPlusVersion(void) { return YTPEInfoValue(@"YTPEYTPlusVersion", @"5.2.2"); }
-static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.0.4"); }
+static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.0.6"); }
 static NSString *const kDevName = @"夏村洋平";
 
 #pragma mark - Developer name replacement
@@ -658,26 +658,153 @@ static BOOL YTPEItemIsSupport(id item) {
 %end
 %end
 
-#pragma mark - Dynamic Island / Now Playing suppression
+#pragma mark - Dynamic Island / Now Playing suppression (strong, 1.0.6)
 
-// Suppress Now Playing info so playback does not appear in the Dynamic
-// Island (and lock screen). Audio session / background playback and
-// remote commands are untouched.
+// Strong suppression: the guest runs inside AppNext2/3 and the host
+// shows a Now Playing banner in its own name, fed by whatever the
+// guest process declares. Block every path that hands playback info
+// to the host/system: MPNowPlayingInfoCenter (info + playback state),
+// MPNowPlayingSession, MPRemoteCommandCenter enablement, AVPlayerItem
+// external metadata, and YouTube's own now-playing observer. Audio
+// playback itself is untouched; remote-control commands are disabled
+// (user prioritizes hiding over lock-screen controls).
+static void YTPEDisableRemoteCommands(void) {
+    @try {
+        Class cls = NSClassFromString(@"MPRemoteCommandCenter");
+        if (!cls) return;
+        id center = [cls performSelector:@selector(sharedCommandCenter)];
+        if (!center) return;
+        NSArray<NSString *> *names = @[
+            @"playCommand", @"pauseCommand", @"stopCommand",
+            @"togglePlayPauseCommand", @"nextTrackCommand",
+            @"previousTrackCommand", @"seekForwardCommand",
+            @"seekBackwardCommand", @"skipForwardCommand",
+            @"skipBackwardCommand", @"changePlaybackPositionCommand",
+            @"changePlaybackRateCommand", @"changeRepeatModeCommand",
+            @"changeShuffleModeCommand", @"ratingCommand",
+            @"likeCommand", @"dislikeCommand", @"bookmarkCommand",
+            @"enableLanguageOptionCommand", @"disableLanguageOptionCommand",
+        ];
+        for (NSString *name in names) {
+            SEL sel = NSSelectorFromString(name);
+            if (![center respondsToSelector:sel]) continue;
+            id command = [center performSelector:sel];
+            if (!command) continue;
+            if ([command respondsToSelector:@selector(setEnabled:)]) {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(
+                    command, @selector(setEnabled:), NO);
+            }
+            if ([command respondsToSelector:@selector(removeTarget:)]) {
+                [command performSelector:@selector(removeTarget:)
+                              withObject:nil];
+            }
+        }
+    } @catch (__unused NSException *e) {}
+}
+
+static void YTPEEndLiveActivities(void) {
+    @try {
+        // ActivityKit is Swift-generic; best-effort runtime attempt only.
+        Class cls = NSClassFromString(@"ActivityKit.Activity");
+        if (!cls) return;
+        if ([cls respondsToSelector:@selector(activities)]) {
+            id activities = [cls performSelector:@selector(activities)];
+            for (id activity in activities) {
+                if ([activity respondsToSelector:@selector(endWithContent:dismissalPolicy:)]) {
+                    ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(
+                        activity,
+                        @selector(endWithContent:dismissalPolicy:),
+                        nil, 0);
+                }
+            }
+        }
+    } @catch (__unused NSException *e) {}
+}
+
 static void YTPESuppressNowPlaying(void) {
     @try {
         Class cls = NSClassFromString(@"MPNowPlayingInfoCenter");
-        if (!cls) return;
-        id center = [cls performSelector:@selector(defaultCenter)];
-        if ([center respondsToSelector:@selector(setNowPlayingInfo:)]) {
-            [center performSelector:@selector(setNowPlayingInfo:) withObject:nil];
+        if (cls) {
+            id center = [cls performSelector:@selector(defaultCenter)];
+            // Clearing (nil info / unknown state) is allowed through
+            // our hooks; everything else is dropped there.
+            if ([center respondsToSelector:@selector(setNowPlayingInfo:)]) {
+                [center performSelector:@selector(setNowPlayingInfo:)
+                             withObject:nil];
+            }
+            if ([center respondsToSelector:@selector(setPlaybackState:)]) {
+                ((void (*)(id, SEL, NSInteger))objc_msgSend)(
+                    center, @selector(setPlaybackState:), 0);
+            }
         }
     } @catch (__unused NSException *e) {}
+    YTPEDisableRemoteCommands();
+    YTPEEndLiveActivities();
 }
 
 %group YTPENowPlaying
 %hook MPNowPlayingInfoCenter
 - (void)setNowPlayingInfo:(id)info {
-    // Drop all Now Playing updates (Dynamic Island stays hidden).
+    // Only clearing is allowed; drop all real Now Playing updates.
+    if (!info) %orig(nil);
+}
+- (id)nowPlayingInfo {
+    return nil;
+}
+- (void)setPlaybackState:(NSInteger)state {
+    // Force unknown state so the host never sees playing/paused.
+    %orig(0);
+}
+- (NSInteger)playbackState {
+    return 0;
+}
+%end
+
+%hook MPRemoteCommand
+- (void)setEnabled:(BOOL)enabled {
+    %orig(NO);
+}
+- (BOOL)isEnabled {
+    return NO;
+}
+%end
+
+%hook AVPlayerItem
+- (void)setExternalMetadata:(id)metadata {
+    if (!metadata) %orig(nil);
+}
+%end
+%end
+
+%group YTPENowPlayingSession
+%hook MPNowPlayingSession
+- (void)setNowPlayingInfo:(id)info {
+    if (!info) %orig(nil);
+}
+- (id)nowPlayingInfo {
+    return nil;
+}
+- (void)setPlaybackState:(NSInteger)state {
+    %orig(0);
+}
+- (NSInteger)playbackState {
+    return 0;
+}
+- (BOOL)canBecomeActive {
+    return NO;
+}
+- (void)becomeActiveWithCompletion:(void (^)(BOOL, id))completion {
+    if (completion) completion(NO, nil);
+}
+%end
+%end
+
+%group YTPEYTNowPlaying
+%hook YTNowPlayingInfoCenterPlaybackObserverImpl
+- (void)updateNowPlayingInfoCenterWithModel:(id)model
+    ignoreElapsedPlaybackTimeForModelEquality:(BOOL)ignore
+    shouldUpdateRemoteControlCenter:(BOOL)update {
+    // Never publish model / remote commands to the system or host.
     return;
 }
 %end
@@ -716,8 +843,30 @@ static void YTPESuppressNowPlaying(void) {
         }
         if (NSClassFromString(@"MPNowPlayingInfoCenter")) {
             %init(YTPENowPlaying);
-            YTPESuppressNowPlaying();
         }
+        if (NSClassFromString(@"MPNowPlayingSession")) {
+            %init(YTPENowPlayingSession);
+        }
+        {
+            Class ytNP = NSClassFromString(
+                @"YTNowPlayingInfoCenterPlaybackObserverImpl");
+            SEL ytSel = @selector(updateNowPlayingInfoCenterWithModel:ignoreElapsedPlaybackTimeForModelEquality:shouldUpdateRemoteControlCenter:);
+            if (ytNP && class_getInstanceMethod(ytNP, ytSel)) {
+                %init(YTPEYTNowPlaying);
+            }
+        }
+        // Clear anything declared before hooks installed, then keep
+        // clearing: the host banner is fed continuously while playing.
+        YTPESuppressNowPlaying();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                     (int64_t)(1 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            YTPESuppressNowPlaying();
+            [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES
+                block:^(__unused NSTimer *timer) {
+                    YTPESuppressNowPlaying();
+                }];
+        });
         if (NSClassFromString(@"YTVarispeedSwitchController")) {
             %init(YTPEVarispeedA);
         }
