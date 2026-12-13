@@ -442,7 +442,7 @@ jobs:
           set -o pipefail
           if ! (cd own-repo/extras/YouTubeProExtras && make clean package DEBUG=0 FINALPACKAGE=1 2>&1 | tee ../../../extras-build.log); then
             echo "::error::extras build failed"
-            grep -E "error:|warning:" ../../../extras-build.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E "error:|warning:|Error" extras-build.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           fi
           mv own-repo/extras/YouTubeProExtras/packages/*.deb ../../../youtubeproextras.deb
