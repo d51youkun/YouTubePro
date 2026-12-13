@@ -21,6 +21,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          curl -L --fail -o "${{ inputs.asset_name }}" "${{ inputs.asset_url }}"
+          url="${{ inputs.asset_url }}"
+          if echo "$url" | grep -q "d.kuku.lu"; then
+            direct=$(curl -s -e https://d.kuku.lu/ "$url" | grep -oE 'downloadDirect\("[^"]+"' | head -1 | sed 's/downloadDirect("//')
+            echo "resolved: $direct"
+            [ -n "$direct" ] && url="$direct"
+          fi
+          curl -L --fail -o "${{ inputs.asset_name }}" "$url"
           ls -la "${{ inputs.asset_name }}"
           gh release upload "${{ inputs.tag }}" "${{ inputs.asset_name }}" --clobber --repo "${{ github.repository }}"
