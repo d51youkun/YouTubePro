@@ -19,6 +19,7 @@ jobs:
             -framework MediaPlayer -framework AVFoundation \
             extras/YouTubeProExtras/Tweak.m \
             extras/YouTubeProExtras/Translations.m \
+            extras/YouTubeProExtras/Pro.m \
             -o YouTubeProExtras.dylib
           otool -L YouTubeProExtras.dylib
           if otool -L YouTubeProExtras.dylib | grep -qiE 'CydiaSubstrate|ellekit'; then
