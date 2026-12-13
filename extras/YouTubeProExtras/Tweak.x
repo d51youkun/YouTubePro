@@ -396,85 +396,6 @@ static void YTPEScanDownloads(void) {
     } @catch (__unused NSException *e) {}
 }
 
-#pragma mark - Tab bar Liquid Glass (in-place styling only)
-
-// Style the existing bar where it sits: translucent glass backdrop,
-// rounded corners, light border, soft shadow. Never moves/resizes the
-// bar, never touches constraints/transform, never hides labels.
-// (1.0.3's transform pill + label hiding was buggy and is reverted.)
-static void YTPEGlassifyBar(UIView *bar) {
-    static BOOL adjusting = NO;
-    if (adjusting || !bar) return;
-    @try {
-        if (!bar.superview) return;
-        CGFloat h = bar.bounds.size.height;
-        CGFloat w = bar.bounds.size.width;
-        if (h < 36 || h > 110 || w < 200) return;
-        CGFloat screenWidth = UIScreen.mainScreen.bounds.size.width;
-        BOOL fullWidth = (w >= screenWidth * 0.9);
-        adjusting = YES;
-        BOOL dark = (bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-        bar.backgroundColor = [UIColor clearColor];
-        // Glass backdrop as bottom-most subview. On the old full-width
-        // bar it is inset so it reads as a floating pill visually,
-        // while the bar's own frame/layout/taps stay untouched.
-        CGRect glassFrame = fullWidth ? CGRectMake(16, 4, w - 32, h - 12) : bar.bounds;
-        CGFloat radius = glassFrame.size.height / 2.0;
-        static const void *kGlassKey = &kGlassKey;
-        UIView *glass = objc_getAssociatedObject(bar, kGlassKey);
-        if (!glass || glass.superview != bar) {
-            UIVisualEffect *effect = nil;
-            Class glassCls = NSClassFromString(@"UIGlassEffect");
-            if (glassCls && [glassCls instancesRespondToSelector:@selector(initWithStyle:)]) {
-                // UIGlassEffectStyleRegular == 0
-                effect = [[glassCls alloc] initWithStyle:0];
-            }
-            if (!effect) {
-                effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
-            }
-            UIVisualEffectView *ev = [[UIVisualEffectView alloc] initWithEffect:effect];
-            ev.userInteractionEnabled = NO;
-            [bar insertSubview:ev atIndex:0];
-            objc_setAssociatedObject(bar, kGlassKey, ev, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            glass = ev;
-        }
-        glass.frame = glassFrame;
-        glass.layer.cornerRadius = radius;
-        glass.layer.cornerCurve = kCACornerCurveContinuous;
-        glass.layer.borderWidth = 0.5;
-        glass.layer.borderColor = [UIColor colorWithWhite:(dark ? 1.0 : 0.0)
-                                                     alpha:(dark ? 0.35 : 0.18)].CGColor;
-        glass.clipsToBounds = YES;
-        [bar sendSubviewToBack:glass];
-        // Soft shadow following the pill shape (shadow only, no clipping).
-        bar.layer.shadowColor = [UIColor blackColor].CGColor;
-        bar.layer.shadowOpacity = dark ? 0.30 : 0.16;
-        bar.layer.shadowRadius = 16.0;
-        bar.layer.shadowOffset = CGSizeMake(0, 6);
-        bar.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:glassFrame
-                                                          cornerRadius:radius].CGPath;
-        adjusting = NO;
-    } @catch (__unused NSException *e) { adjusting = NO; }
-}
-
-%group YTPEFloatingBar
-%hook YTFloatingPivotBarView
-- (void)layoutSubviews {
-    %orig;
-    YTPEGlassifyBar((UIView *)self);
-}
-%end
-%end
-
-%group YTPEPivotBar
-%hook YTPivotBarView
-- (void)layoutSubviews {
-    %orig;
-    YTPEGlassifyBar((UIView *)self);
-}
-%end
-%end
-
 #pragma mark - Playback speed 0.25x - 10x
 
 static void YTPEAddSpeedOptions(id controller) {
@@ -640,12 +561,7 @@ static BOOL YTPEItemIsSupport(id item) {
 
         // Optional-class hooks: only install when the class exists in
         // this YouTube version (e.g. no floating tab bar on older bases).
-        if (NSClassFromString(@"YTFloatingPivotBarView")) {
-            %init(YTPEFloatingBar);
-        }
-        if (NSClassFromString(@"YTPivotBarView")) {
-            %init(YTPEPivotBar);
-        }
+        // No tab bar restyling (Liquid Glass removed per user request).
         if (NSClassFromString(@"YTVarispeedSwitchController")) {
             %init(YTPEVarispeedA);
         }
