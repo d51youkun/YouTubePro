@@ -30,7 +30,7 @@ static NSString *YTPEInfoValue(NSString *key, NSString *fallback) {
 }
 static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.24.3"); }
 static NSString *YTPEYTPlusVersion(void) { return YTPEInfoValue(@"YTPEYTPlusVersion", @"5.2.2"); }
-static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.4.2"); }
+static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.4.3"); }
 static NSString *const kDevName = @"夏村洋平";
 
 #pragma mark - Developer name replacement
@@ -1002,7 +1002,12 @@ static void YTPEGlassLog(NSString *msg) {
     } @catch (__unused NSException *e) {}
 }
 
+static BOOL gYTPEGlassReady = NO;
+static BOOL gYTPEBuildingBar = NO;
 static void YTPEBuildOwnBar(UIView *origBar) {
+    if (!gYTPEGlassReady || gYTPEBuildingBar) return;
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    gYTPEBuildingBar = YES;
     @try {
         UIWindow *window = origBar.window;
         if (!window) window = UIApplication.sharedApplication.keyWindow;
@@ -1010,7 +1015,7 @@ static void YTPEBuildOwnBar(UIView *origBar) {
             for (UIWindow *w in UIApplication.sharedApplication.windows)
                 if (!w.hidden && w.bounds.size.width > 100) { window = w; break; }
         }
-        if (!window || window.bounds.size.width < 100) return;
+        if (!window || window.bounds.size.width < 100) { gYTPEBuildingBar = NO; return; }
 
         NSMutableArray<UIView *> *items = [NSMutableArray array];
         if (origBar) YTPECollectPivotItems(origBar, items, 0);
@@ -1031,7 +1036,7 @@ static void YTPEBuildOwnBar(UIView *origBar) {
         if (items.count < 3) {
             YTPEGlassLog([NSString stringWithFormat:@"no items (orig=%@)",
                           origBar ? NSStringFromClass([origBar class]) : @"nil"]);
-            return;
+            gYTPEBuildingBar = NO; return;
         }
 
         // Hide our bar when the original is off-screen/hidden (fullscreen etc).
@@ -1042,7 +1047,7 @@ static void YTPEBuildOwnBar(UIView *origBar) {
             CGRectGetMaxY(origFrame) < window.bounds.size.height * 0.5);
         if (origGone) {
             gYTPEOwnBar.hidden = YES;
-            return;
+            gYTPEBuildingBar = NO; return;
         }
 
         BOOL dark = window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
@@ -1086,13 +1091,13 @@ static void YTPEBuildOwnBar(UIView *origBar) {
         if (bar.superview != window) [window addSubview:bar];
         bar.hidden = NO;
         bar.alpha = 1.0;
-        bar.frame = frame;
+        if (!CGRectEqualToRect(bar.frame, frame)) bar.frame = frame;
         bar.layer.cornerRadius = height / 2.0;
         bar.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bar.bounds
                                                           cornerRadius:height / 2.0].CGPath;
         bar.layer.borderColor = (dark ? [UIColor colorWithWhite:1 alpha:0.45]
                                       : [UIColor colorWithWhite:0 alpha:0.18]).CGColor;
-        [window bringSubviewToFront:bar];
+        if (window.subviews.lastObject != bar) [window bringSubviewToFront:bar];
 
         // Rebuild buttons when count/width changes; refresh frames always.
         static char kCountKey;
@@ -1138,13 +1143,14 @@ static void YTPEBuildOwnBar(UIView *origBar) {
         // Hide original bar visuals but keep it in hierarchy for taps/layout.
         if (origBar) {
             gYTPEOrigBar = origBar;
-            origBar.alpha = 0.01;
-            origBar.userInteractionEnabled = NO;
+            if (origBar.alpha > 0.02) origBar.alpha = 0.01;
+            if (origBar.userInteractionEnabled) origBar.userInteractionEnabled = NO;
         }
         YTPEGlassLog([NSString stringWithFormat:@"shown orig=%@ items=%lu frame=%@",
                       origBar ? NSStringFromClass([origBar class]) : @"fallback",
                       (unsigned long)items.count, NSStringFromCGRect(frame)]);
     } @catch (__unused NSException *e) {}
+    gYTPEBuildingBar = NO;
 }
 
 static void YTPEScanPivotBars(UIView *view, int depth) {
@@ -1181,16 +1187,27 @@ static void YTPEScanPivotBars(UIView *view, int depth) {
     } @catch (__unused NSException *e) {}
 }
 
+static void YTPEScheduleGlassBuild(UIView *bar) {
+    if (!gYTPEGlassReady) return;
+    static BOOL pending = NO;
+    if (pending) return;
+    pending = YES;
+    __weak UIView *weakBar = bar;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        pending = NO;
+        @try { YTPEBuildOwnBar(weakBar); } @catch (__unused NSException *e) {}
+    });
+}
 static void (*orig_pivotLayout)(id, SEL);
 static void ytpe_pivotLayout(id self, SEL _cmd) {
     if (orig_pivotLayout) orig_pivotLayout(self, _cmd);
-    YTPEBuildOwnBar((UIView *)self);
+    YTPEScheduleGlassBuild((UIView *)self);
 }
 
 static void (*orig_pivotWindow)(id, SEL);
 static void ytpe_pivotWindow(id self, SEL _cmd) {
     if (orig_pivotWindow) orig_pivotWindow(self, _cmd);
-    YTPEBuildOwnBar((UIView *)self);
+    YTPEScheduleGlassBuild((UIView *)self);
 }
 
 #pragma mark - Japanese for bundled tweak settings (exact-match label fix)
@@ -1449,16 +1466,14 @@ static void YTPEInit(void) {
             orig_rootTable = (void *)YTPESwizzle(cls, @selector(rootTable),
                 (IMP)ytpe_rootTable, NO);
         }
-        Class swizzledBarCls = Nil;
-        for (NSString *barCls in @[@"YTPivotBarView", @"FloatingPivotBarView"]) {
-            if ((cls = NSClassFromString(barCls)) &&
-                !(swizzledBarCls && [cls isSubclassOfClass:swizzledBarCls])) {
-                swizzledBarCls = cls;
-                orig_pivotLayout = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
-                    (IMP)ytpe_pivotLayout, NO);
-                orig_pivotWindow = (void *)YTPESwizzle(cls, @selector(didMoveToWindow),
-                    (IMP)ytpe_pivotWindow, NO);
-            }
+        // Swizzle only one pivot class: a single orig IMP pair shared by
+        // two classes gets overwritten and can recurse/crash at launch.
+        cls = NSClassFromString(@"YTPivotBarView") ?: NSClassFromString(@"FloatingPivotBarView");
+        if (cls) {
+            orig_pivotLayout = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
+                (IMP)ytpe_pivotLayout, NO);
+            orig_pivotWindow = (void *)YTPESwizzle(cls, @selector(didMoveToWindow),
+                (IMP)ytpe_pivotWindow, NO);
         }
 
         if ((cls = NSClassFromString(@"UILabel"))) {
@@ -1467,16 +1482,22 @@ static void YTPEInit(void) {
         }
 
         YTPESuppressNowPlaying();
-        // Re-apply glass styling periodically: the bar is created lazily
-        // and its background is reset by layout/theme changes.
-        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
-            block:^(__unused NSTimer *timer) {
-            @try {
-                for (UIWindow *window in UIApplication.sharedApplication.windows) {
-                    if (!window.hidden) YTPEScanPivotBars(window, 0);
-                }
-            } @catch (__unused NSException *e) {}
-        }];
+        // Glass bar: install only well after launch (1.4.2 crashed at
+        // launch touching the hierarchy during startup), then re-apply
+        // periodically at a slow interval.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            gYTPEGlassReady = YES;
+            [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES
+                block:^(__unused NSTimer *timer) {
+                @try {
+                    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+                    for (UIWindow *window in UIApplication.sharedApplication.windows) {
+                        if (!window.hidden) YTPEScanPivotBars(window, 0);
+                    }
+                } @catch (__unused NSException *e) {}
+            }];
+        });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             YTPESuppressNowPlaying();
