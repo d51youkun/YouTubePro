@@ -106,7 +106,6 @@ static NSString *YTPEHardcodedJP(NSString *text) {
             @"Copy": @"コピー",
             @"Open in Safari": @"Safariで開く",
             @"Playback speed": @"再生速度",
-            @"Quality": @"画質",
             @"Captions": @"字幕",
             @"Loop": @"ループ",
             @"Loop video": @"動画をループ",
@@ -157,7 +156,6 @@ static NSString *YTPEHardcodedJP(NSString *text) {
             @"Terms": @"利用規約",
             @"Help": @"ヘルプ",
             @"Feedback": @"フィードバック",
-            @"About": @"情報",
         };
     });
     return map[text] ?: YTPERebrand(text);
