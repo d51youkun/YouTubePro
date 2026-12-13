@@ -34,7 +34,10 @@ jobs:
           ls -la YouTubeProExtras.dylib
       - name: Upload build log
         if: always()
-        run: gh release upload extras-build build.log --clobber --repo "${{ github.repository }}" || true
+        run: |
+          git config user.name d51youkun; git config user.email d51youkun@users.noreply.github.com
+          mkdir -p extras/YouTubeProExtras; cp build.log extras/YouTubeProExtras/build.log
+          git add extras/YouTubeProExtras/build.log; git commit -m "build log" || true; git push || true
       - name: Upload dylib to extras-build release
         env:
           GH_TOKEN: ${{ github.token }}
