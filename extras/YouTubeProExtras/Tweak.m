@@ -807,6 +807,140 @@ static void ytpe_ytUpdateNowPlaying(id self, SEL _cmd, id model, BOOL ignore, BO
     // Never publish model / remote commands to the system or host.
 }
 
+#pragma mark - Settings root model: drop developer/credits sections
+
+// 1.3.0 failure cause: YTLite 5.2.2 does not build its settings page
+// through YTSettingsViewController setSectionItems:... (that path is
+// only used to inject the entry row into YouTube's own settings).
+// The page itself is a custom model built by YTPSettingsBuilder
+// (rootTable / devSection / creditsSection, verified in the shipped
+// YTLite.dylib ObjC metadata), so the section/item hooks never fired
+// for the developer and credits sections. Filter the root model here.
+
+static id YTPEKVC(id obj, NSString *key) {
+    @try { return [obj valueForKey:key]; } @catch (__unused NSException *e) { return nil; }
+}
+
+static BOOL YTPEModelIsSupport(id obj, int depth) {
+    if (!obj || depth > 4) return NO;
+    @try {
+        for (NSString *key in @[@"title", @"header", @"headerTitle", @"name",
+                                @"text", @"subtitle", @"detailText"]) {
+            id v = YTPEKVC(obj, key);
+            if ([v isKindOfClass:[NSString class]] &&
+                (YTPEIsSupportTitle(v) || YTPEIsSupportSection(v))) return YES;
+            if ([v isKindOfClass:[NSAttributedString class]] &&
+                YTPEIsSupportTitle([(NSAttributedString *)v string])) return YES;
+        }
+        // A section whose entries are all support rows is a support section.
+        for (NSString *key in @[@"entries", @"items", @"rows", @"cells"]) {
+            id list = YTPEKVC(obj, key);
+            if ([list isKindOfClass:[NSArray class]] && [(NSArray *)list count] > 0) {
+                BOOL all = YES;
+                for (id entry in (NSArray *)list) {
+                    if (!YTPEModelIsSupport(entry, depth + 1)) { all = NO; break; }
+                }
+                if (all) return YES;
+            }
+        }
+    } @catch (__unused NSException *e) {}
+    return NO;
+}
+
+static void YTPEFilterSettingsModel(id model, int depth) {
+    if (!model || depth > 4) return;
+    @try {
+        for (NSString *key in @[@"sections", @"entries", @"items", @"rows", @"cells"]) {
+            id list = YTPEKVC(model, key);
+            if (![list isKindOfClass:[NSArray class]]) continue;
+            NSMutableArray *kept = [NSMutableArray array];
+            for (id entry in (NSArray *)list) {
+                if (YTPEModelIsSupport(entry, 0)) continue;
+                YTPEFilterSettingsModel(entry, depth + 1);
+                [kept addObject:entry];
+            }
+            if (kept.count != [(NSArray *)list count]) {
+                @try { [model setValue:[kept copy] forKey:key]; }
+                @catch (__unused NSException *e) {
+                    @try {
+                        id mutable = YTPEKVC(model, key);
+                        if ([mutable isKindOfClass:[NSMutableArray class]]) {
+                            [(NSMutableArray *)mutable setArray:kept];
+                        }
+                    } @catch (__unused NSException *e2) {}
+                }
+            }
+        }
+    } @catch (__unused NSException *e) {}
+}
+
+static id (*orig_rootTable)(id, SEL);
+static id ytpe_rootTable(id self, SEL _cmd) {
+    id model = orig_rootTable ? orig_rootTable(self, _cmd) : nil;
+    @try { YTPEFilterSettingsModel(model, 0); } @catch (__unused NSException *e) {}
+    return model;
+}
+
+#pragma mark - Liquid Glass tab bar (visual only, no layout changes)
+
+// Floating pill look like current official YouTube, implemented as a
+// decorative background view inside the existing bar bounds. The bar
+// itself is never moved/resized and its layout/taps/safe area are
+// untouched (the 1.0.3 transform approach broke layout). On any
+// unexpected structure this is a no-op.
+static void YTPEStylePivotBar(UIView *bar) {
+    @try {
+        if (!bar || bar.bounds.size.width < 100 || bar.bounds.size.height < 30) return;
+        static const void *kGlassKey = &kGlassKey;
+        UIVisualEffectView *glass = objc_getAssociatedObject(bar, kGlassKey);
+        CGFloat height = MIN(bar.bounds.size.height, 62.0);
+        CGRect frame = CGRectMake(14, 2, bar.bounds.size.width - 28, height - 4);
+        if (!glass) {
+            UIVisualEffect *effect = nil;
+            Class glassCls = NSClassFromString(@"UIGlassEffect");
+            if (glassCls && [glassCls respondsToSelector:@selector(effectWithStyle:)]) {
+                effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
+                    glassCls, @selector(effectWithStyle:), 0);
+            }
+            if (!effect) {
+                effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+            }
+            glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+            glass.userInteractionEnabled = NO;
+            glass.layer.cornerCurve = kCACornerCurveContinuous;
+            glass.layer.borderWidth = 0.5;
+            glass.layer.shadowColor = [UIColor blackColor].CGColor;
+            glass.layer.shadowOpacity = 0.25;
+            glass.layer.shadowRadius = 12;
+            glass.layer.shadowOffset = CGSizeMake(0, 4);
+            objc_setAssociatedObject(bar, kGlassKey, glass,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [bar insertSubview:glass atIndex:0];
+            bar.backgroundColor = [UIColor clearColor];
+            for (UIView *sub in bar.subviews) {
+                NSString *cls = NSStringFromClass([sub class]);
+                if ([cls containsString:@"Background"] || [cls containsString:@"Separator"]) {
+                    sub.hidden = YES;
+                }
+            }
+        }
+        glass.frame = frame;
+        glass.layer.cornerRadius = frame.size.height / 2.0;
+        glass.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:glass.bounds
+                                                             cornerRadius:glass.layer.cornerRadius].CGPath;
+        BOOL dark = bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        glass.layer.borderColor = (dark ? [UIColor colorWithWhite:1 alpha:0.35]
+                                        : [UIColor colorWithWhite:0 alpha:0.12]).CGColor;
+        if (bar.subviews.firstObject != glass) [bar insertSubview:glass atIndex:0];
+    } @catch (__unused NSException *e) {}
+}
+
+static void (*orig_pivotLayout)(id, SEL);
+static void ytpe_pivotLayout(id self, SEL _cmd) {
+    if (orig_pivotLayout) orig_pivotLayout(self, _cmd);
+    YTPEStylePivotBar((UIView *)self);
+}
+
 #pragma mark - Constructor
 
 __attribute__((constructor))
@@ -918,6 +1052,15 @@ static void YTPEInit(void) {
             YTPESwizzle(cls,
                 @selector(updateNowPlayingInfoCenterWithModel:ignoreElapsedPlaybackTimeForModelEquality:shouldUpdateRemoteControlCenter:),
                 (IMP)ytpe_ytUpdateNowPlaying, NO);
+        }
+
+        if ((cls = NSClassFromString(@"YTPSettingsBuilder"))) {
+            orig_rootTable = (void *)YTPESwizzle(cls, @selector(rootTable),
+                (IMP)ytpe_rootTable, NO);
+        }
+        if ((cls = NSClassFromString(@"YTPivotBarView"))) {
+            orig_pivotLayout = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
+                (IMP)ytpe_pivotLayout, NO);
         }
 
         YTPESuppressNowPlaying();
