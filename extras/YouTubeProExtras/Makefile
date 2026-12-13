@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = YouTubeProExtras
 $(TWEAK_NAME)_FILES = Tweak.x Translations.m
-$(TWEAK_NAME)_FRAMEWORKS = UIKit Foundation Photos MediaPlayer
+$(TWEAK_NAME)_FRAMEWORKS = UIKit Foundation Photos MediaPlayer AVFoundation
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc
 
 include $(THEOS_MAKE_PATH)/tweak.mk
