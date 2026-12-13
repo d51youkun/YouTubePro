@@ -1,0 +1,23 @@
+extras/YouTubeProExtras/Pro.m:339:9: error: use of undeclared identifier 'cell'
+  339 |         cell.detailTextLabel.text = (idx >= 0 && idx < (NSInteger)opts.count) ? opts[idx] : @"";
+      |         ^~~~
+extras/YouTubeProExtras/Pro.m:340:9: error: use of undeclared identifier 'cell'
+  340 |         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      |         ^~~~
+extras/YouTubeProExtras/Pro.m:348:9: error: use of undeclared identifier 'cell'
+  348 |         cell.accessoryView = sw;
+      |         ^~~~
+extras/YouTubeProExtras/Pro.m:349:9: error: use of undeclared identifier 'cell'
+  349 |         cell.accessoryType = UITableViewCellAccessoryNone;
+      |         ^~~~
+4 errors generated.
+extras/YouTubeProExtras/Sponsor.m:706:33: warning: null passed to a callee that requires a non-null argument [-Wnonnull]
+  706 |               completionHandler:nil];
+      |                                 ^~~
+/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk/usr/include/MacTypes.h:96:19: note: expanded from macro 'nil'
+   96 |       #define nil __DARWIN_NULL
+      |                   ^~~~~~~~~~~~~
+/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk/usr/include/sys/_types.h:64:23: note: expanded from macro '__DARWIN_NULL'
+   64 | #define __DARWIN_NULL ((void *)0)
+      |                       ^~~~~~~~~~~
+1 warning generated.
