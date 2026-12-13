@@ -6,8 +6,6 @@ permissions:
 jobs:
   build-extras:
     runs-on: macos-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
       - name: Build extras dylib (plain clang, no substrate)
@@ -18,26 +16,15 @@ jobs:
             -fobjc-arc -O2 -dynamiclib \
             -install_name @rpath/YouTubeProExtras.dylib \
             -framework UIKit -framework Foundation -framework Photos \
-            -framework MediaPlayer -framework AVFoundation -framework CoreGraphics -framework CoreMedia \
+            -framework MediaPlayer -framework AVFoundation \
             extras/YouTubeProExtras/Tweak.m \
             extras/YouTubeProExtras/Translations.m \
-            extras/YouTubeProExtras/Pro.m \
-            extras/YouTubeProExtras/Download.m \
-            extras/YouTubeProExtras/Sponsor.m \
-            extras/YouTubeProExtras/Misc.m \
-            extras/YouTubeProExtras/Shorts.m \
             -o YouTubeProExtras.dylib >build.log 2>&1; RC=$?; cat build.log; echo "clang rc=$RC" >> build.log; if [ $RC -ne 0 ]; then exit $RC; fi
           otool -L YouTubeProExtras.dylib
           if otool -L YouTubeProExtras.dylib | grep -qiE 'CydiaSubstrate|ellekit'; then
             echo "ERROR: substrate dependency found"; exit 1
           fi
           ls -la YouTubeProExtras.dylib
-      - name: Upload build log
-        if: always()
-        run: |
-          git config user.name d51youkun; git config user.email d51youkun@users.noreply.github.com
-          mkdir -p extras/YouTubeProExtras; cp build.log extras/YouTubeProExtras/build.log
-          git add extras/YouTubeProExtras/build.log; git commit -m "build log" || true; git push || true
       - name: Upload dylib to extras-build release
         env:
           GH_TOKEN: ${{ github.token }}
