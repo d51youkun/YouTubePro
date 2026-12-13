@@ -36,3 +36,14 @@
   消えないようにする。
 - 下のUI（タブバー）は提供ファイル（21.24.3＋YTPlus 5.2.2完成品）の
   まま変えない。extrasにタブバー整形系フックは入れない（完全無効）。
+
+## 1.1.0（2026-12-13）
+- YTLite dylib自体を外し、自分専用YouTubePro tweakとして自前実装
+  （extras/YouTubeProExtras/Tweak.m + Pro.m、ObjCランタイムのみ、
+  CydiaSubstrate/ElleKit依存禁止。旧Logos版は/Library/Frameworks参照で
+  AppNextでdlopen失敗し起動クラッシュした）
+- 日本語設定画面（YouTube設定右上「YouTubePro」ボタン）、広告除去、
+  PiP（YouPiP）、現在動画を写真アプリへダウンロード、ロゴ変更、
+  ボタン表示/非表示、速度0.25-10x、バックグラウンド再生、
+  ダイナミックアイランド強い非表示
+- 設定suiteはcom.dvntm.ytlite互換（plistデフォルト36キー有効）
