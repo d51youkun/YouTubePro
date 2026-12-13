@@ -941,6 +941,111 @@ static void ytpe_pivotLayout(id self, SEL _cmd) {
     YTPEStylePivotBar((UIView *)self);
 }
 
+#pragma mark - Japanese for bundled tweak settings (exact-match label fix)
+
+// Other tweaks' settings pages hardcode English. Replace exact label
+// texts only (dictionary lookup), plus branding/credit patterns, so
+// video titles and user content are never rewritten.
+static NSString *YTPEFixTweakLabel(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || text.length == 0) return text;
+    static NSDictionary<NSString *, NSString *> *map = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        map = @{
+            @"Tweaks": @"調整",
+            @"MaxTube Extras": @"YouTubePro Extras",
+            @"Default": @"標準",
+            @"Light": @"ライト",
+            @"Almost White": @"ほぼ白",
+            @"Slightly Lighter": @"少し明るく",
+            @"Enable Low Contrast Mode": @"低コントラストモードを有効にする",
+            @"Low Contrast Intensity": @"低コントラストの強さ",
+            @"Restart YouTube after changing any option.": @"オプションを変更したらYouTubeを再起動してください。",
+            @"Restart YouTube after changing this option.": @"このオプションを変更したらYouTubeを再起動してください。",
+            @"Reduces UI contrast for a more comfortable viewing experience. Some UI elements are still unaffected due to legacy code and will be updated in a future release.": @"UIのコントラストを下げて見やすくします。一部のUI要素は旧コードのためまだ影響を受けず、今後のリリースで更新されます。",
+            @"Enable Gonerino": @"Gonerinoを有効にする",
+            @"Blocked Content": @"ブロック済みコンテンツ",
+            @"Blocked Channels": @"ブロック済みチャンネル",
+            @"Blocked Videos": @"ブロック済み動画",
+            @"Blocked Words": @"ブロック済みワード",
+            @"Add Channel": @"チャンネルを追加",
+            @"Add Word": @"ワードを追加",
+            @"Block channel": @"チャンネルをブロック",
+            @"Block video": @"動画をブロック",
+            @"Block a new channel": @"新しいチャンネルをブロック",
+            @"Block a new word or phrase": @"新しいワードやフレーズをブロック",
+            @"Channel Name": @"チャンネル名",
+            @"Word or phrase": @"ワードまたはフレーズ",
+            @"Enter a word or phrase to block": @"ブロックするワードやフレーズを入力",
+            @"Enter the channel name to block": @"ブロックするチャンネル名を入力",
+            @"Check for Updates": @"アップデートを確認",
+            @"Check for Gonerino updates on launch": @"起動時にGonerinoのアップデートを確認",
+            @"Display the quick toggle in the top navigation bar": @"上部ナビゲーションバーにクイック切り替えを表示",
+            @"Show Gonerino Button": @"Gonerinoボタンを表示",
+            @"Export Settings": @"設定を書き出す",
+            @"Import Settings": @"設定を読み込む",
+            @"Remove blocked content from YouTube feeds": @"YouTubeフィードからブロック済みコンテンツを削除",
+            @"Block 'People also watched'": @"「他の人はこちらも視聴」をブロック",
+            @"Block 'You might also like'": @"「こちらもおすすめ」をブロック",
+            @"People also watched this video": @"他の人はこちらも視聴しています",
+            @"You might also like this": @"こちらもおすすめ",
+            @"Search channels": @"チャンネルを検索",
+            @"Search videos": @"動画を検索",
+            @"Search words": @"ワードを検索",
+            @"No blocked videos": @"ブロック済み動画はありません",
+            @"Unknown Channel": @"不明なチャンネル",
+            @"What's New": @"新着情報",
+            @"Enable VolumeBoostYT": @"音量ブーストを有効にする",
+            @"Allow custom right-edge pan volume gesture": @"右端スワイプの音量ジェスチャーを許可",
+            @"Toggle Loop": @"ループ切り替え",
+            @"Play in PiP": @"PiPで再生",
+            @"Decrease playback speed": @"再生速度を下げる",
+            @"Increase playback speed": @"再生速度を上げる",
+            @"Return YouTube Dislike": @"低評価数を表示",
+            @"Add to Queue": @"キューに追加",
+            @"Open Queue": @"キューを開く",
+            @"Play Next": @"次に再生",
+            @"Enable YTLocalQueue": @"ローカルキューを有効にする",
+            @"Adds a local video queue with Add to Queue, Play Next and Queue controls.": @"「キューに追加」「次に再生」などのローカル動画キューを追加します。",
+            @"Playback Client": @"再生クライアント",
+            @"Playback Client Spoof": @"再生クライアント偽装",
+            @"Spoof the YouTube playback client to fix playback issues.": @"再生の問題を直すためYouTube再生クライアントを偽装します。",
+            @"Save to playlist": @"再生リストに保存",
+            // Left settings menu tweak names
+            @"YTLowContrastMode": @"低コントラスト",
+            @"YouChooseQuality": @"画質選択",
+            @"YTweaks": @"YTweaks調整",
+            @"VolumeBoostYT": @"音量ブースト",
+            @"DontEatMyContent": @"コンテンツ保持",
+            @"YouPiP": @"PiP再生",
+            @"YouQuality": @"画質固定",
+            @"YouSpeed": @"速度調整",
+            @"YouLoop": @"ループ再生",
+            @"YouMute": @"ミュート",
+            @"YouShare": @"共有拡張",
+            @"YouGetCaption": @"字幕取得",
+            @"YTUHD": @"高画質再生",
+            @"YTABConfig": @"A/B設定",
+            @"YTVideoOverlay": @"動画オーバーレイ",
+            @"YTLocalQueue": @"ローカルキュー",
+            @"YTPlaybackFix": @"再生修正",
+            @"YouGroupSettings": @"設定グループ",
+        };
+    });
+    NSString *hit = map[text];
+    if (hit) return hit;
+    NSString *fixed = text;
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"MaxTube" withString:@"YouTubePro"];
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"by Mark02-2012" withString:@"by 夏村洋平"];
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"Mark02-2012" withString:@"夏村洋平"];
+    return YTPEFixBrandingLabel(fixed);
+}
+
+static void (*orig_labelSetText)(id, SEL, NSString *);
+static void ytpe_labelSetText(id self, SEL _cmd, NSString *text) {
+    if (orig_labelSetText) orig_labelSetText(self, _cmd, YTPEFixTweakLabel(text));
+}
+
 #pragma mark - Constructor
 
 __attribute__((constructor))
@@ -1061,6 +1166,11 @@ static void YTPEInit(void) {
         if ((cls = NSClassFromString(@"YTPivotBarView"))) {
             orig_pivotLayout = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
                 (IMP)ytpe_pivotLayout, NO);
+        }
+
+        if ((cls = NSClassFromString(@"UILabel"))) {
+            orig_labelSetText = (void *)YTPESwizzle(cls, @selector(setText:),
+                (IMP)ytpe_labelSetText, NO);
         }
 
         YTPESuppressNowPlaying();
