@@ -30,7 +30,7 @@ static NSString *YTPEInfoValue(NSString *key, NSString *fallback) {
 }
 static NSString *YTPEBaseVersion(void) { return YTPEInfoValue(@"YTPEBaseVersion", @"21.24.3"); }
 static NSString *YTPEYTPlusVersion(void) { return YTPEInfoValue(@"YTPEYTPlusVersion", @"5.2.2"); }
-static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.3.2"); }
+static NSString *YTPEModVersion(void) { return YTPEInfoValue(@"YTPEModVersion", @"1.4.0"); }
 static NSString *const kDevName = @"夏村洋平";
 
 #pragma mark - Developer name replacement
@@ -165,6 +165,11 @@ static NSString *YTPEHardcodedJP(NSString *text) {
 
 static BOOL YTPEIsSupportTitle(NSString *title) {
     if (![title isKindOfClass:[NSString class]] || title.length == 0) return NO;
+    // Settings import/export must always stay (user plist loading).
+    for (NSString *keep in @[@"Import", @"Export", @"インポート", @"エクスポート",
+                             @"読み込", @"書き出", @"設定ファイル", @"plist"]) {
+        if ([title containsString:keep]) return NO;
+    }
     static NSArray<NSString *> *needles = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -898,29 +903,100 @@ static BOOL YTPEIsPivotItem(UIView *v) {
            [cls containsString:@"PivotBarIndicator"];
 }
 
-static void YTPEStylePivotBar(UIView *bar) {
-    @try {
-        if (!bar || bar.bounds.size.width < 100 || bar.bounds.size.height < 30) return;
-        static char kGlassKey;
-        static char kTintKey;
-        UIVisualEffectView *glass = objc_getAssociatedObject(bar, &kGlassKey);
-        BOOL dark = bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+static UIView *gYTPEOwnBar = nil;
+static __weak UIView *gYTPEOrigBar = nil;
 
-        // Frame around the item row (handles safe-area padding below).
-        CGRect items = CGRectNull;
-        for (UIView *sub in bar.subviews) {
-            if (YTPEIsPivotItem(sub) && !sub.hidden && sub.frame.size.height > 10) {
-                items = CGRectIsNull(items) ? sub.frame : CGRectUnion(items, sub.frame);
+static void YTPEForwardTap(UIView *item) {
+    @try {
+        if (!item) return;
+        if ([item isKindOfClass:[UIControl class]]) {
+            [(UIControl *)item sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return;
+        }
+        BOOL fired = NO;
+        for (UIGestureRecognizer *gr in item.gestureRecognizers ?: @[]) {
+            if (![gr isKindOfClass:[UITapGestureRecognizer class]]) continue;
+            // Invoke recognizer targets/actions directly.
+            @try {
+                id targets = [gr valueForKey:@"_targets"];
+                for (id t in targets) {
+                    id target = [t valueForKey:@"_target"];
+                    SEL action = NSSelectorFromString([t valueForKey:@"_action"] ?: @"");
+                    if (target && action && [target respondsToSelector:action]) {
+                        ((void (*)(id, SEL, id))objc_msgSend)(target, action, gr);
+                        fired = YES;
+                    }
+                }
+            } @catch (__unused NSException *e) {}
+        }
+        if (fired) return;
+        // Delegate fallbacks used by pivot item views.
+        for (NSString *selName in @[@"pivotBarItemViewDidTap:",
+                                    @"didTapPivotBarItemView:",
+                                    @"pivotBarItemViewWasTapped:"]) {
+            SEL sel = NSSelectorFromString(selName);
+            id delegate = nil;
+            @try { delegate = [item valueForKey:@"delegate"]; } @catch (__unused NSException *e) {}
+            if (delegate && [delegate respondsToSelector:sel]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(delegate, sel, item);
+                return;
             }
         }
-        CGFloat barH = bar.bounds.size.height;
-        CGFloat height = MIN(MAX(barH - 10.0, 44.0), 60.0);
-        CGFloat centerY = CGRectIsNull(items) ? barH / 2.0 : CGRectGetMidY(items);
-        CGFloat y = MAX(2.0, MIN(centerY - height / 2.0, barH - height - 2.0));
-        CGFloat inset = 16.0;
-        CGRect frame = CGRectMake(inset, y, bar.bounds.size.width - inset * 2, height);
+        // Last resort: accessibility activation.
+        [item accessibilityActivate];
+    } @catch (__unused NSException *e) {}
+}
 
-        if (!glass) {
+@interface YTPEOwnBarButton : UIButton
+@property (nonatomic, weak) UIView *targetItem;
+@end
+@implementation YTPEOwnBarButton
+- (void)ytpeTap { YTPEForwardTap(self.targetItem); }
+@end
+
+static void YTPEOwnBarTap(YTPEOwnBarButton *sender) {
+    YTPEForwardTap(sender.targetItem);
+}
+
+static NSString *YTPEItemLabel(UIView *item, NSUInteger idx) {
+    @try {
+        if (item.accessibilityLabel.length) return item.accessibilityLabel;
+        for (UIView *sub in item.subviews) {
+            if ([sub isKindOfClass:[UILabel class]] &&
+                [(UILabel *)sub text].length) return [(UILabel *)sub text];
+        }
+    } @catch (__unused NSException *e) {}
+    NSArray *fallback = @[@"ホーム", @"ショート", @"作成", @"登録チャンネル", @"マイページ"];
+    return idx < fallback.count ? fallback[idx] : @"";
+}
+
+static void YTPEBuildOwnBar(UIView *origBar) {
+    @try {
+        UIWindow *window = origBar.window;
+        if (!window || origBar.bounds.size.width < 100) return;
+        gYTPEOrigBar = origBar;
+        NSMutableArray<UIView *> *items = [NSMutableArray array];
+        for (UIView *sub in origBar.subviews) {
+            if (YTPEIsPivotItem(sub) && !sub.hidden &&
+                ![NSStringFromClass([sub class]) containsString:@"Indicator"]) {
+                [items addObject:sub];
+            }
+        }
+        [items sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+            return a.frame.origin.x < b.frame.origin.x ? NSOrderedAscending
+                                                        : NSOrderedDescending;
+        }];
+        if (items.count < 3) return;
+
+        CGRect origFrame = [origBar convertRect:origBar.bounds toView:window];
+        BOOL dark = window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        CGFloat height = 58.0;
+        CGFloat width = MIN(window.bounds.size.width - 32.0, MAX(340.0, items.count * 96.0));
+        CGFloat x = (window.bounds.size.width - width) / 2.0;
+        CGFloat y = CGRectGetMaxY(origFrame) - height - MAX(10.0, window.safeAreaInsets.bottom > 0 ? 6.0 : 12.0);
+        CGRect frame = CGRectMake(x, y, width, height);
+
+        if (!gYTPEOwnBar) {
             UIVisualEffect *effect = nil;
             Class glassCls = NSClassFromString(@"UIGlassEffect");
             if (glassCls && [glassCls respondsToSelector:@selector(effectWithStyle:)]) {
@@ -932,61 +1008,76 @@ static void YTPEStylePivotBar(UIView *bar) {
                     dark ? UIBlurEffectStyleSystemMaterialDark
                          : UIBlurEffectStyleSystemMaterialLight];
             }
-            glass = [[UIVisualEffectView alloc] initWithEffect:effect];
-            glass.userInteractionEnabled = NO;
-            glass.layer.cornerCurve = kCACornerCurveContinuous;
-            glass.layer.borderWidth = 1.0;
-            glass.layer.shadowColor = [UIColor blackColor].CGColor;
-            glass.layer.shadowOpacity = 0.35;
-            glass.layer.shadowRadius = 16;
-            glass.layer.shadowOffset = CGSizeMake(0, 6);
-            glass.clipsToBounds = NO;
-            UIView *tint = [[UIView alloc] initWithFrame:CGRectZero];
-            tint.userInteractionEnabled = NO;
-            tint.layer.cornerCurve = kCACornerCurveContinuous;
-            [glass.contentView addSubview:tint];
-            objc_setAssociatedObject(bar, &kGlassKey, glass,
-                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            objc_setAssociatedObject(bar, &kTintKey, tint,
-                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:effect];
+            bar.layer.cornerCurve = kCACornerCurveContinuous;
+            bar.layer.borderWidth = 1.0;
+            bar.layer.shadowColor = [UIColor blackColor].CGColor;
+            bar.layer.shadowOpacity = 0.35;
+            bar.layer.shadowRadius = 18;
+            bar.layer.shadowOffset = CGSizeMake(0, 8);
+            gYTPEOwnBar = bar;
         }
-        if (glass.superview != bar) [bar addSubview:glass];
+        UIVisualEffectView *bar = (UIVisualEffectView *)gYTPEOwnBar;
+        if (bar.superview != window) [window addSubview:bar];
+        bar.frame = frame;
+        bar.layer.cornerRadius = height / 2.0;
+        bar.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bar.bounds
+                                                          cornerRadius:height / 2.0].CGPath;
+        bar.layer.borderColor = (dark ? [UIColor colorWithWhite:1 alpha:0.45]
+                                      : [UIColor colorWithWhite:0 alpha:0.18]).CGColor;
+        [window bringSubviewToFront:bar];
 
-        // Every apply: kill the opaque full-width background that hid the
-        // glass in 1.3.1 (it sat above index 0 and layout resets colors).
-        bar.backgroundColor = [UIColor clearColor];
-        bar.opaque = NO;
-        for (UIView *sub in bar.subviews) {
-            if (sub == glass || YTPEIsPivotItem(sub)) continue;
-            NSString *cls = NSStringFromClass([sub class]);
-            BOOL cover = sub.frame.size.width >= bar.bounds.size.width * 0.8 &&
-                         sub.frame.size.height >= barH * 0.5;
-            if (cover || [cls containsString:@"Background"] ||
-                [cls containsString:@"Separator"] || [cls containsString:@"Divider"] ||
-                [cls containsString:@"Frosted"] || [cls containsString:@"Blur"]) {
-                sub.hidden = YES;
-                sub.backgroundColor = [UIColor clearColor];
+        // Rebuild buttons only when item set changes.
+        static char kCountKey;
+        NSNumber *prev = objc_getAssociatedObject(bar, &kCountKey);
+        if (!prev || prev.unsignedIntegerValue != items.count ||
+            bar.contentView.subviews.count != items.count) {
+            for (UIView *sub in [bar.contentView.subviews copy]) [sub removeFromSuperview];
+            CGFloat bw = width / items.count;
+            NSArray *symbols = @[@"house.fill", @"play.rectangle.fill", @"plus.circle.fill",
+                                 @"play.square.stack.fill", @"person.crop.circle.fill"];
+            for (NSUInteger i = 0; i < items.count; i++) {
+                YTPEOwnBarButton *btn = [YTPEOwnBarButton buttonWithType:UIButtonTypeCustom];
+                btn.frame = CGRectMake(i * bw, 0, bw, height);
+                btn.targetItem = items[i];
+                NSString *label = YTPEItemLabel(items[i], i);
+                UIImage *icon = nil;
+                if (i < symbols.count && [UIImage respondsToSelector:@selector(systemImageNamed:)]) {
+                    icon = [UIImage systemImageNamed:symbols[i]];
+                }
+                if (icon) [btn setImage:icon forState:UIControlStateNormal];
+                [btn setTitle:label forState:UIControlStateNormal];
+                btn.titleLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
+                btn.tintColor = dark ? UIColor.whiteColor : UIColor.blackColor;
+                [btn setTitleColor:btn.tintColor forState:UIControlStateNormal];
+                btn.contentEdgeInsets = UIEdgeInsetsMake(6, 0, 14, 0);
+                btn.titleEdgeInsets = UIEdgeInsetsMake(30, -28, 0, 0);
+                btn.imageEdgeInsets = UIEdgeInsetsMake(-12, 8, 0, -8);
+                [btn addTarget:[UIApplication sharedApplication]
+                        action:@selector(ytpeOwnBarTap:) forControlEvents:UIControlEventTouchUpInside];
+                // Direct block-free target: use associated trampoline below.
+                [btn removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
+                [bar.contentView addSubview:btn];
             }
+            objc_setAssociatedObject(bar, &kCountKey, @(items.count),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        // Glass above background layers, below the item views.
-        UIView *firstItem = nil;
-        for (UIView *sub in bar.subviews) {
-            if (YTPEIsPivotItem(sub)) { firstItem = sub; break; }
+        // Refresh targets + wire taps via gesture on buttons.
+        NSUInteger i = 0;
+        for (UIView *sub in bar.contentView.subviews) {
+            if (![sub isKindOfClass:[YTPEOwnBarButton class]]) continue;
+            YTPEOwnBarButton *btn = (YTPEOwnBarButton *)sub;
+            if (i < items.count) btn.targetItem = items[i];
+            if (btn.gestureRecognizers.count == 0) {
+                UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+                    initWithTarget:btn action:@selector(ytpeTap)];
+                [btn addGestureRecognizer:tap];
+            }
+            i++;
         }
-        if (firstItem) [bar insertSubview:glass belowSubview:firstItem];
-        else [bar bringSubviewToFront:glass];
-
-        glass.frame = frame;
-        glass.layer.cornerRadius = frame.size.height / 2.0;
-        glass.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:glass.bounds
-                                                             cornerRadius:glass.layer.cornerRadius].CGPath;
-        glass.layer.borderColor = (dark ? [UIColor colorWithWhite:1 alpha:0.45]
-                                        : [UIColor colorWithWhite:0 alpha:0.18]).CGColor;
-        UIView *tint = objc_getAssociatedObject(bar, &kTintKey);
-        tint.frame = glass.bounds;
-        tint.layer.cornerRadius = glass.layer.cornerRadius;
-        tint.backgroundColor = dark ? [UIColor colorWithWhite:1 alpha:0.16]
-                                    : [UIColor colorWithWhite:1 alpha:0.35];
+        // Hide original bar visuals but keep it in hierarchy for taps/layout.
+        origBar.alpha = 0.01;
+        origBar.userInteractionEnabled = NO;
     } @catch (__unused NSException *e) {}
 }
 
@@ -995,7 +1086,7 @@ static void YTPEScanPivotBars(UIView *view, int depth) {
     NSString *cls = NSStringFromClass([view class]);
     if ([cls isEqualToString:@"YTPivotBarView"] ||
         [cls containsString:@"FloatingPivotBar"]) {
-        YTPEStylePivotBar(view);
+        YTPEBuildOwnBar(view);
         return;
     }
     for (UIView *sub in view.subviews) YTPEScanPivotBars(sub, depth + 1);
@@ -1004,13 +1095,13 @@ static void YTPEScanPivotBars(UIView *view, int depth) {
 static void (*orig_pivotLayout)(id, SEL);
 static void ytpe_pivotLayout(id self, SEL _cmd) {
     if (orig_pivotLayout) orig_pivotLayout(self, _cmd);
-    YTPEStylePivotBar((UIView *)self);
+    YTPEBuildOwnBar((UIView *)self);
 }
 
 static void (*orig_pivotWindow)(id, SEL);
 static void ytpe_pivotWindow(id self, SEL _cmd) {
     if (orig_pivotWindow) orig_pivotWindow(self, _cmd);
-    YTPEStylePivotBar((UIView *)self);
+    YTPEBuildOwnBar((UIView *)self);
 }
 
 #pragma mark - Japanese for bundled tweak settings (exact-match label fix)
