@@ -261,7 +261,7 @@ static void YTPEApplyDefaults(void) {
             @"shortsNoSuggestion": @YES,
             @"shortsPlaybackIndex": @1,
             @"speedControls": @YES,
-            @"speedIndex": @3,
+            @"speedIndex": @1,
             @"startupAnimation": @1,
             @"stockVolumeHUD": @YES,
             @"wiFiQualityIndex": @1,
@@ -1178,16 +1178,45 @@ static void YTPEInstallCompatShims(void) {
 }
 
 #pragma mark - Official hold-to-2x (disable YTLite speed gestures)
-// YTLite installs its own long-press/pan speed gestures (YTPSpeedMaster /
-// YTPSpeedControlView, "Increase Shorts playback rate" / "Adjust speed by
-// gestures"), which swallow the official edge long-press 2x + swipe-down
-// lock in Shorts and the player. Disable those recognizers so the stock
-// gesture wins. Speed menu (0.25-10x) is unaffected.
+// Root cause (binary + YTLite source audit): YTLite hooks the official
+// YTSpeedmasterController -speedmasterDidLongPressWithRecognizer: and
+// gates it on its "speedIndex" setting (0 = swallow, 1 = official 2x
+// passthrough, other = custom rate via now-renamed ivars, broken on
+// 21.49.5). The shipped default speedIndex=3 therefore kills hold-to-2x.
+// It also adds its own long-press recognizer (action speedmasterYtLite:,
+// target = player overlay view) replacing the seek pan recognizer, and
+// a Shorts long-press (DVNLongPressDelegate / reelSpeedmaster:).
+// 1.4.5 only matched YTPSpeed* target classes, so the overlay-view
+// recognizer survived. Fix: force speedIndex=1 (official passthrough),
+// turn YTLite gesture-speed settings off, and disable recognizers by
+// target ACTION name as well as class. Official recognizers (target
+// YTSpeedmasterController / YTReelSpeedmasterControllerImpl, actions
+// speedmasterDidLongPressWithRecognizer: / didLongPressForSpeedmaster:)
+// are never touched. Speed menu (0.25-10x) is unaffected.
 static void (*orig_addGestureRecognizer)(id, SEL, id);
 static BOOL ytpe_isYTPSpeedObject(id obj) {
     if (!obj) return NO;
     NSString *name = NSStringFromClass([obj class]);
     return [name hasPrefix:@"YTPSpeed"] || [name isEqualToString:@"DVNLongPressDelegate"];
+}
+static BOOL ytpe_isOfficialSpeedObject(id obj) {
+    if (!obj) return NO;
+    NSString *name = NSStringFromClass([obj class]);
+    return [name isEqualToString:@"YTSpeedmasterController"] ||
+           [name isEqualToString:@"YTReelSpeedmasterControllerImpl"] ||
+           [name hasPrefix:@"YTReelSpeedmaster"];
+}
+static BOOL ytpe_isYTLiteSpeedAction(NSString *action) {
+    if (!action) return NO;
+    // Official actions are speedmasterDidLongPressWithRecognizer: and
+    // didLongPressForSpeedmaster: -- never match those.
+    if ([action isEqualToString:@"speedmasterDidLongPressWithRecognizer:"] ||
+        [action isEqualToString:@"didLongPressForSpeedmaster:"]) return NO;
+    return [action isEqualToString:@"speedmasterYtLite:"] ||
+           [action isEqualToString:@"reelSpeedmaster:"] ||
+           [action isEqualToString:@"handleLongPress:"] ||
+           [action isEqualToString:@"handlePanGesture:"] ||
+           [action isEqualToString:@"handlePan:"];
 }
 static void ytpe_addGestureRecognizer(id self, SEL _cmd, id gr) {
     @try {
@@ -1195,16 +1224,27 @@ static void ytpe_addGestureRecognizer(id self, SEL _cmd, id gr) {
             [gr isKindOfClass:[UIPanGestureRecognizer class]]) {
             BOOL mine = ytpe_isYTPSpeedObject(gr) ||
                         ytpe_isYTPSpeedObject([(UIGestureRecognizer *)gr delegate]);
-            if (!mine) {
+            BOOL official = ytpe_isOfficialSpeedObject(
+                [(UIGestureRecognizer *)gr delegate]);
+            if (!mine || !official) {
                 NSArray *targets = nil;
                 @try { targets = [gr valueForKey:@"_targets"]; } @catch (__unused NSException *e) {}
                 for (id t in targets) {
-                    id target = nil;
+                    id target = nil; id action = nil;
                     @try { target = [t valueForKey:@"_target"]; } @catch (__unused NSException *e) {}
-                    if (ytpe_isYTPSpeedObject(target)) { mine = YES; break; }
+                    @try { action = [t valueForKey:@"_action"]; } @catch (__unused NSException *e) {}
+                    if (ytpe_isOfficialSpeedObject(target)) official = YES;
+                    if (ytpe_isYTPSpeedObject(target)) mine = YES;
+                    NSString *actionName = nil;
+                    if ([action isKindOfClass:[NSString class]]) actionName = action;
+                    else if (action) {
+                        SEL sel = (SEL)[action pointerValue];
+                        if (sel) actionName = NSStringFromSelector(sel);
+                    }
+                    if (ytpe_isYTLiteSpeedAction(actionName)) mine = YES;
                 }
             }
-            if (mine) [(UIGestureRecognizer *)gr setEnabled:NO];
+            if (mine && !official) [(UIGestureRecognizer *)gr setEnabled:NO];
         }
     } @catch (__unused NSException *e) {}
     if (orig_addGestureRecognizer) orig_addGestureRecognizer(self, _cmd, gr);
@@ -1217,23 +1257,143 @@ static void YTPEInstallSpeedGestureFix(void) {
         Class c = NSClassFromString(name);
         if (!c) continue;
         for (NSString *selName in @[@"speedmasterDidLongPressWithRecognizer:",
-                                    @"handleLongPress:", @"handlePanGesture:"]) {
+                                    @"handleLongPress:", @"handlePanGesture:",
+                                    @"speedmasterYtLite:", @"reelSpeedmaster:"]) {
             SEL sel = NSSelectorFromString(selName);
             if (class_getInstanceMethod(c, sel)) {
                 YTPESwizzle(c, sel, (IMP)ytpe_speedGestureNoop, NO);
             }
         }
     }
-    // Force YTLite gesture-speed settings off once (official gesture wins).
+    // Force official hold-to-2x passthrough once: speedIndex=1 makes
+    // YTLite's hook call the original implementation; gesture-speed
+    // settings off so its own recognizers are not installed.
     @try {
         NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kSuite];
-        if (defaults && ![defaults boolForKey:@"__ytpe_speed_gesture_v1"]) {
-            for (NSString *key in @[@"adjustByFinger", @"speedByLongTap",
-                                    @"holdToSpeed", @"preserveSpeed"]) {
+        if (defaults && ![defaults boolForKey:@"__ytpe_speed_gesture_v2"]) {
+            [defaults setInteger:1 forKey:@"speedIndex"];
+            for (NSString *key in @[@"adjustByFinger", @"adjustWithFinger",
+                                    @"speedByLongTap", @"holdToSpeed",
+                                    @"preserveSpeed"]) {
                 [defaults setBool:NO forKey:key];
             }
-            [defaults setBool:YES forKey:@"__ytpe_speed_gesture_v1"];
+            [defaults removeObjectForKey:@"playbackRate"];
+            [defaults setBool:YES forKey:@"__ytpe_speed_gesture_v2"];
             [defaults synchronize];
+        }
+    } @catch (__unused NSException *e) {}
+}
+
+#pragma mark - Liquid glass pivot bar (decoration only)
+// Safe retry: no timers, no window scans. Hook the pivot bar class's
+// own layoutSubviews/didMoveToWindow; add ONE glass pill as a subview
+// of the bar itself (behind items, userInteraction disabled), clear
+// the bar's own background. No hierarchy writes outside the bar, no
+// tap/layout changes, idempotent, exception-guarded.
+static NSMutableDictionary<NSString *, NSValue *> *ytpe_pivotOrigLayout = nil;
+static NSMutableDictionary<NSString *, NSValue *> *ytpe_pivotOrigWindow = nil;
+static IMP ytpe_pivotOrigIMP(NSDictionary *dict, id obj) {
+    Class c = [obj class];
+    while (c) {
+        NSValue *v = dict[NSStringFromClass(c)];
+        if (v) return (IMP)[v pointerValue];
+        c = class_getSuperclass(c);
+    }
+    return NULL;
+}
+static void ytpe_installGlassPill(UIView *bar) {
+    @try {
+        if (!bar || !bar.window) return;
+        static const void *kGlassKey = &kGlassKey;
+        UIView *pill = objc_getAssociatedObject(bar, kGlassKey);
+        if (!pill) {
+            UIVisualEffect *effect = nil;
+            Class glassClass = NSClassFromString(@"UIGlassEffect");
+            if (glassClass) {
+                @try { effect = [[glassClass alloc] init]; }
+                @catch (__unused NSException *e) { effect = nil; }
+            }
+            if (!effect) {
+                effect = [UIBlurEffect effectWithStyle:
+                    UIBlurEffectStyleSystemThinMaterial];
+            }
+            UIVisualEffectView *glass =
+                [[UIVisualEffectView alloc] initWithEffect:effect];
+            glass.userInteractionEnabled = NO;
+            glass.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                                     UIViewAutoresizingFlexibleHeight;
+            glass.layer.borderWidth = 0.5;
+            glass.layer.borderColor =
+                [UIColor.whiteColor colorWithAlphaComponent:0.35].CGColor;
+            glass.layer.shadowColor = UIColor.blackColor.CGColor;
+            glass.layer.shadowOpacity = 0.18;
+            glass.layer.shadowRadius = 12;
+            glass.layer.shadowOffset = CGSizeMake(0, 4);
+            pill = glass;
+            objc_setAssociatedObject(bar, kGlassKey, pill,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [bar insertSubview:pill atIndex:0];
+            bar.backgroundColor = UIColor.clearColor;
+            bar.opaque = NO;
+            // Hide plain background/divider subviews (no subviews of
+            // their own, not the pill, not item views).
+            for (UIView *sub in bar.subviews) {
+                if (sub == pill || sub.subviews.count > 0) continue;
+                NSString *name = NSStringFromClass([sub class]);
+                if ([name containsString:@"Background"] ||
+                    [name containsString:@"Divider"] ||
+                    [name containsString:@"Separator"]) {
+                    sub.hidden = YES;
+                }
+            }
+        }
+        CGRect bounds = bar.bounds;
+        if (bounds.size.width < 50 || bounds.size.height < 20) return;
+        CGRect frame = CGRectInset(bounds, 12, 6);
+        CGFloat radius = frame.size.height / 2.0;
+        if (!CGRectEqualToRect(pill.frame, frame)) pill.frame = frame;
+        if (pill.layer.cornerRadius != radius) {
+            pill.layer.cornerRadius = radius;
+            pill.clipsToBounds = NO;
+            if ([pill isKindOfClass:[UIVisualEffectView class]]) {
+                ((UIVisualEffectView *)pill).contentView.layer.cornerRadius = radius;
+                ((UIVisualEffectView *)pill).contentView.clipsToBounds = YES;
+            }
+        }
+        if (bar.subviews.firstObject != pill) {
+            [bar insertSubview:pill atIndex:0];
+        }
+    } @catch (__unused NSException *e) {}
+}
+static void ytpe_pivotLayoutSubviews(id self, SEL _cmd) {
+    IMP orig = ytpe_pivotOrigIMP(ytpe_pivotOrigLayout, self);
+    if (orig) ((void (*)(id, SEL))orig)(self, _cmd);
+    ytpe_installGlassPill((UIView *)self);
+}
+static void ytpe_pivotDidMoveToWindow(id self, SEL _cmd) {
+    IMP orig = ytpe_pivotOrigIMP(ytpe_pivotOrigWindow, self);
+    if (orig) ((void (*)(id, SEL))orig)(self, _cmd);
+    ytpe_installGlassPill((UIView *)self);
+}
+static void YTPEInstallGlassPivotBar(void) {
+    @try {
+        ytpe_pivotOrigLayout = [NSMutableDictionary dictionary];
+        ytpe_pivotOrigWindow = [NSMutableDictionary dictionary];
+        for (NSString *name in @[@"YTPivotBarView", @"FloatingPivotBarView"]) {
+            Class c = NSClassFromString(name);
+            if (!c) continue;
+            IMP origLayout = YTPESwizzle(c, @selector(layoutSubviews),
+                (IMP)ytpe_pivotLayoutSubviews, NO);
+            if (origLayout && origLayout != (IMP)ytpe_pivotLayoutSubviews) {
+                ytpe_pivotOrigLayout[name] =
+                    [NSValue valueWithPointer:(void *)origLayout];
+            }
+            IMP origWindow = YTPESwizzle(c, @selector(didMoveToWindow),
+                (IMP)ytpe_pivotDidMoveToWindow, NO);
+            if (origWindow && origWindow != (IMP)ytpe_pivotDidMoveToWindow) {
+                ytpe_pivotOrigWindow[name] =
+                    [NSValue valueWithPointer:(void *)origWindow];
+            }
         }
     } @catch (__unused NSException *e) {}
 }
@@ -1246,6 +1406,7 @@ static void YTPEInit(void) {
         YTPEApplyDefaults();
         YTPEInstallCompatShims();
         YTPEInstallSpeedGestureFix();
+        YTPEInstallGlassPivotBar();
 
         Method m1 = class_getInstanceMethod([NSBundle class],
             @selector(localizedStringForKey:value:table:));
