@@ -264,7 +264,7 @@ jobs:
       - name: Set mod version and photo usage description
         if: ${{ inputs.enable_extras }}
         env:
-          MOD_VERSION: "1.0.2"
+          MOD_VERSION: "1.0.3"
         run: |
           ipa="${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa"
           python3 - "$ipa" "$MOD_VERSION" <<'PYEOF'
