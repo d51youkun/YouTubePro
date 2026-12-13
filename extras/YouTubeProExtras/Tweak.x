@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <Photos/Photos.h>
+#import <MediaPlayer/MediaPlayer.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -770,7 +772,7 @@ static void YTPESuppressNowPlaying(void) {
 %end
 
 %hook AVPlayerItem
-- (void)setExternalMetadata:(id)metadata {
+- (void)setExternalMetadata:(NSArray<AVMetadataItem *> *)metadata {
     if (!metadata) %orig(nil);
 }
 %end
@@ -793,7 +795,7 @@ static void YTPESuppressNowPlaying(void) {
 - (BOOL)canBecomeActive {
     return NO;
 }
-- (void)becomeActiveWithCompletion:(void (^)(BOOL, id))completion {
+- (void)becomeActiveWithCompletion:(void (^)(BOOL, NSError *))completion {
     if (completion) completion(NO, nil);
 }
 %end
