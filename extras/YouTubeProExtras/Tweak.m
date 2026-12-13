@@ -1027,6 +1027,31 @@ static void ytpe_labelSetAttributedText(id self, SEL _cmd, NSAttributedString *t
 }
 
 
+@interface YTPEBtnTapForwarder : NSObject
++ (instancetype)shared;
+- (void)handleTap:(UITapGestureRecognizer *)tap;
+@end
+@implementation YTPEBtnTapForwarder
++ (instancetype)shared {
+    static YTPEBtnTapForwarder *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [YTPEBtnTapForwarder new]; });
+    return s;
+}
+- (void)handleTap:(UITapGestureRecognizer *)tap {
+    @try {
+        NSArray *info = objc_getAssociatedObject(tap, @selector(handleTap:));
+        if (info.count != 2) return;
+        id view = info[0];
+        SEL action = NSSelectorFromString(info[1]);
+        id target = objc_getAssociatedObject(view, action);
+        if (target && [target respondsToSelector:action]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(target, action, view);
+        }
+    } @catch (__unused NSException *e) {}
+}
+@end
+
 #pragma mark - 21.49.5 compatibility shims (YTVideoOverlay)
 // YTVideoOverlay (built for 21.24.3) calls -enterFullscreenButton /
 // -exitFullscreenButton on YTInlinePlayerBarContainerView; those were
@@ -1046,16 +1071,109 @@ static id ytpe_exitFullscreenButton(id self, SEL _cmd) {
     }
     return nil;
 }
+// 1.4.5: overlay then treats the returned button as a UIButton and calls
+// -currentImage / -setImage:forState: on YTEnterExitFullscreenButtonView,
+// which is a plain UIView in 21.49.5 (unrecognized-selector crash during
+// playback). Shim the UIButton image/title/control surface it may touch:
+// images are kept in an associated dictionary and mirrored onto the first
+// UIImageView subview when one exists.
+static const void *kYTPEBtnImages = &kYTPEBtnImages;
+static const void *kYTPEBtnTitles = &kYTPEBtnTitles;
+static NSMutableDictionary *ytpe_btnStore(id self, const void *key) {
+    NSMutableDictionary *d = objc_getAssociatedObject(self, key);
+    if (!d) {
+        d = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self, key, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return d;
+}
+static UIImageView *ytpe_btnImageView(id self) {
+    if (![self isKindOfClass:[UIView class]]) return nil;
+    for (UIView *v in [(UIView *)self subviews]) {
+        if ([v isKindOfClass:[UIImageView class]]) return (UIImageView *)v;
+    }
+    for (UIView *v in [(UIView *)self subviews]) {
+        UIImageView *iv = ytpe_btnImageView(v);
+        if (iv) return iv;
+    }
+    return nil;
+}
+static id ytpe_currentImage(id self, SEL _cmd) {
+    id img = ytpe_btnStore(self, kYTPEBtnImages)[@0];
+    if (img) return img;
+    return ytpe_btnImageView(self).image;
+}
+static id ytpe_imageForState(id self, SEL _cmd, NSUInteger state) {
+    id img = ytpe_btnStore(self, kYTPEBtnImages)[@(state)];
+    return img ?: ytpe_currentImage(self, _cmd);
+}
+static void ytpe_setImageForState(id self, SEL _cmd, id img, NSUInteger state) {
+    NSMutableDictionary *d = ytpe_btnStore(self, kYTPEBtnImages);
+    if (img) d[@(state)] = img; else [d removeObjectForKey:@(state)];
+    if (state == 0 && [img isKindOfClass:[UIImage class]]) {
+        ytpe_btnImageView(self).image = img;
+    }
+}
+static id ytpe_currentTitle(id self, SEL _cmd) {
+    return ytpe_btnStore(self, kYTPEBtnTitles)[@0];
+}
+static id ytpe_titleForState(id self, SEL _cmd, NSUInteger state) {
+    return ytpe_btnStore(self, kYTPEBtnTitles)[@(state)] ?: ytpe_currentTitle(self, _cmd);
+}
+static void ytpe_setTitleForState(id self, SEL _cmd, id title, NSUInteger state) {
+    NSMutableDictionary *d = ytpe_btnStore(self, kYTPEBtnTitles);
+    if (title) d[@(state)] = title; else [d removeObjectForKey:@(state)];
+}
+static id ytpe_btnImageViewSel(id self, SEL _cmd) {
+    return ytpe_btnImageView(self);
+}
+static void ytpe_addTarget(id self, SEL _cmd, id target, SEL action, NSUInteger events) {
+    // Only installed when the view is not a UIControl. Approximate
+    // touch-up-inside with a tap gesture forwarding to target/action.
+    if (!target || !action || ![self isKindOfClass:[UIView class]]) return;
+    if (!(events & (1 << 6))) return; // UIControlEventTouchUpInside
+    UIView *v = self;
+    v.userInteractionEnabled = YES;
+    // Retain target via associated object keyed by action name.
+    objc_setAssociatedObject(self, action, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+        initWithTarget:[YTPEBtnTapForwarder shared] action:@selector(handleTap:)];
+    tap.cancelsTouchesInView = NO;
+    objc_setAssociatedObject(tap, @selector(handleTap:),
+        @[self, NSStringFromSelector(action)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [v addGestureRecognizer:tap];
+}
 static void YTPEInstallCompatShims(void) {
     Class cls = NSClassFromString(@"YTInlinePlayerBarContainerView");
-    if (!cls) return;
-    if (!class_getInstanceMethod(cls, @selector(enterFullscreenButton))) {
-        class_addMethod(cls, @selector(enterFullscreenButton),
-            (IMP)ytpe_enterFullscreenButton, "@@:");
+    if (cls) {
+        if (!class_getInstanceMethod(cls, @selector(enterFullscreenButton))) {
+            class_addMethod(cls, @selector(enterFullscreenButton),
+                (IMP)ytpe_enterFullscreenButton, "@@:");
+        }
+        if (!class_getInstanceMethod(cls, @selector(exitFullscreenButton))) {
+            class_addMethod(cls, @selector(exitFullscreenButton),
+                (IMP)ytpe_exitFullscreenButton, "@@:");
+        }
     }
-    if (!class_getInstanceMethod(cls, @selector(exitFullscreenButton))) {
-        class_addMethod(cls, @selector(exitFullscreenButton),
-            (IMP)ytpe_exitFullscreenButton, "@@:");
+    Class btn = NSClassFromString(@"YTEnterExitFullscreenButtonView");
+    if (!btn) return;
+    struct { SEL sel; IMP imp; const char *types; } shims[] = {
+        { @selector(currentImage), (IMP)ytpe_currentImage, "@@:" },
+        { @selector(imageForState:), (IMP)ytpe_imageForState, "@@:Q" },
+        { @selector(setImage:forState:), (IMP)ytpe_setImageForState, "v@:@Q" },
+        { @selector(currentBackgroundImage), (IMP)ytpe_currentImage, "@@:" },
+        { @selector(backgroundImageForState:), (IMP)ytpe_imageForState, "@@:Q" },
+        { @selector(setBackgroundImage:forState:), (IMP)ytpe_setImageForState, "v@:@Q" },
+        { @selector(currentTitle), (IMP)ytpe_currentTitle, "@@:" },
+        { @selector(titleForState:), (IMP)ytpe_titleForState, "@@:Q" },
+        { @selector(setTitle:forState:), (IMP)ytpe_setTitleForState, "v@:@Q" },
+        { @selector(imageView), (IMP)ytpe_btnImageViewSel, "@@:" },
+        { @selector(addTarget:action:forControlEvents:), (IMP)ytpe_addTarget, "v@:@:Q" },
+    };
+    for (size_t i = 0; i < sizeof(shims) / sizeof(shims[0]); i++) {
+        if (!class_getInstanceMethod(btn, shims[i].sel)) {
+            class_addMethod(btn, shims[i].sel, shims[i].imp, shims[i].types);
+        }
     }
 }
 
