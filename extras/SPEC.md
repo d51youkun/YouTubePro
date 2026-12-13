@@ -55,3 +55,12 @@
 - パッケージ処理は extras/package.py を使うこと。ロードコマンドは
   変換でなく除去（後続を詰める）し、全Mach-OのLC_RPATH重複を
   自動で除去する。今後のビルドでも必ずこの処理を通す。
+
+## 1.3.0（2026-12-13）
+- 自前tweak再実装（1.1.0〜1.2.1）は撤回。提供IPA（21.24.3＋
+  YTPlus 5.2.2完成品）をそのまま使い、YTLiteも他tweakも残す。
+- 変更は最小extras（Tweak.m＋Translations.m、substrate依存なし）と
+  YTLite.bundle文字列パッチのみ：プレミアム広告非表示、開発元を
+  夏村洋平（リンクd51youkun）、設定全日本語、ショート広告非表示、
+  YouTubePlus表記→YouTubePro、謝礼・謝辞・サポート・開発者削除。
+- パッケージは package130.py 相当（rpath重複除去必須）。
