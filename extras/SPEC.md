@@ -1,0 +1,33 @@
+# YouTubePro 固定仕様（2026-12-13 確定）
+
+今後の YouTubePro は以下で固定する。最新版対応はしない。
+
+- ベース: YouTube 21.24.3
+- tweak: YTPlus (YTLite) 5.2.2
+- Bundle ID: com.google.ios.youtube（表示名 YouTube）
+- 内部バージョンは Mod バージョン（例 1.0.5）。アプリ内では実ベース
+  バージョン 21.24.3 を申告する（LINE方式）。Info.plist の
+  YTPEBaseVersion=21.24.3 / YTPEYTPlusVersion=5.2.2 / YTPEModVersion=<Mod版>
+
+## 常時入れる調整（extras/YouTubeProExtras）
+
+- 開発者・謝辞・サポート系メニューの削除
+- YouTubePlus 表記 → YouTubePro 表記（タイトル/フッター/設定名）
+- メニュー・設定・ダウンロード画面など全 UI 日本語
+- ショート広告無し（設定キー＋広告ビュー非表示のみ。
+  自動スキップ等の危ないフックは入れない）
+- 公式プレイヤーの再生速度 0.25x〜10x
+- YouTube Premium の宣伝・広告無し
+- ユーザー提供 plist（com.dvntm.ytlite、36キー）をデフォルト設定に
+  （set-if-absent、手動変更を上書きしない）
+- ダイナミックアイランド非表示（Now Playing 情報の抑制）
+- ダウンロードは写真アプリのみ保存（成功後に本体側削除。
+  音声は写真に入らないため本体に残る）
+- リキッドガラス／タブバー整形は入れない
+
+## 注意
+
+- 1.0.3 のタブバー transform・広告自動スキップ・表示層スイープは
+  実機バグのため撤去済み。再導入しない。
+- このファイルは extras/ 配下に置き、上流同期（rsync 除外対象）で
+  消えないようにする。
