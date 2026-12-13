@@ -7,12 +7,12 @@ dyld refused to dlopen the main executable. This packager removes load
 commands cleanly (shifting the rest up) and dedupes LC_RPATH entries in
 every Mach-O in the bundle.
 """
-import os, plistlib, struct, sys, zipfile
+import os, plistlib, re, struct, sys, zipfile
 
 SRC = os.path.expanduser('~/workspace/mark02-recreate/yt-latest-user.ipa')
 DYLIB = 'YouTubeProExtras.dylib'
 OUT = 'YouTubePro_21.24.3_5.2.2.ipa'
-MOD = sys.argv[1] if len(sys.argv) > 1 else '1.2.1'
+MOD = sys.argv[1] if len(sys.argv) > 1 else '1.3.0'
 EXE = 'Payload/YouTube.app/YouTube'
 ENTRY = 'Payload/YouTube.app/Frameworks/YouTubeProExtras.dylib'
 LOAD = b'@rpath/YouTubeProExtras.dylib'
@@ -65,13 +65,10 @@ def dedupe_rpaths(data):
 
 def patch_exe(data):
     ba = bytearray(data)
-    drop = set()
     for off, cmd, cmdsize in cmds(ba)[2]:
-        if cmd in (0x0c, 0x80000018) and cmd_name(ba, off, cmdsize) == b'@rpath/YTLite.dylib':
-            drop.add(off)
-            print('removed YTLite load cmd, size', cmdsize)
-    assert drop, 'YTLite load cmd not found'
-    ba = remove_cmds(ba, drop)
+        if cmd in (0x0c, 0x80000018) and cmd_name(ba, off, cmdsize) == LOAD:
+            print('extras load cmd already present')
+            return bytes(ba)
     # add extras load cmd in header space
     ncmds, sizeofcmds, lst = cmds(ba)
     min_fileoff = None
@@ -89,6 +86,39 @@ def patch_exe(data):
     return bytes(ba)
 
 
+
+def _translations():
+    src = open('Translations.m').read()
+    pairs = re.findall(r'@"((?:[^"\\]|\\.)*)"\s*:\s*@"((?:[^"\\]|\\.)*)"', src)
+    def unesc(x):
+        return x.encode().decode('unicode_escape').encode('latin1').decode('utf-8', 'replace')
+    return {unesc(k): unesc(v) for k, v in pairs}
+
+TRANS = _translations()
+
+def rebrand(text):
+    if not isinstance(text, str):
+        return text
+    for a, b in [('YouTube Plus', 'YouTubePro'), ('YouTubePlus', 'YouTubePro'),
+                 ('YTPlus', 'YouTubePro'), ('Dayanch96', '夏村洋平'),
+                 ('dayanch96', '夏村洋平'), ('dvntm0', '夏村洋平'), ('dvntm', '夏村洋平')]:
+        text = text.replace(a, b)
+    return text
+
+def patch_strings(data, japanese):
+    try:
+        d = plistlib.loads(data)
+    except Exception:
+        return data
+    if not isinstance(d, dict):
+        return data
+    out = {}
+    for k, v in d.items():
+        if japanese and k in TRANS:
+            v = TRANS[k]
+        out[k] = rebrand(v)
+    return plistlib.dumps(out, fmt=plistlib.FMT_BINARY)
+
 def main():
     zin = zipfile.ZipFile(SRC)
     dylib = open(DYLIB, 'rb').read()
@@ -96,11 +126,11 @@ def main():
     with zipfile.ZipFile(OUT, 'w', zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
             n = item.filename
-            if n == 'Payload/YouTube.app/Frameworks/YTLite.dylib':
-                continue
-            if '/YTLite.bundle/' in n:
-                continue
             data = zin.read(n)
+            if n.endswith('YTLite.bundle/ja.lproj/Localizable.strings'):
+                data = patch_strings(data, True)
+            elif n.endswith('YTLite.bundle/en.lproj/Localizable.strings'):
+                data = patch_strings(data, False)
             if n == EXE:
                 data = patch_exe(data)
             elif n.endswith('.app/Info.plist') or n.endswith('.appex/Info.plist'):
