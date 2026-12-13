@@ -1,0 +1,59 @@
+name: Build YouTubeProExtras only
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build-extras:
+    runs-on: macos-latest
+    steps:
+      - name: Install Dependencies
+        run: |
+          brew install make ldid dpkg
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+          echo "THEOS=${{ github.workspace }}/theos" >> $GITHUB_ENV
+      - name: Cache Theos
+        id: theos
+        uses: actions/cache@v5
+        env:
+          cache-name: theos_cache_9bc7340
+        with:
+          path: theos/
+          key: ${{ env.cache-name }}
+          restore-keys: ${{ env.cache-name }}
+      - name: Setup Theos
+        if: ${{ steps.theos.outputs.cache-hit != 'true' }}
+        uses: actions/checkout@v6
+        with:
+          repository: theos/theos
+          ref: 9bc73406cf80b711ef4d02c15ff1dedc4478a275
+          path: theos
+          submodules: recursive
+      - name: Download iOS SDK
+        if: ${{ steps.theos.outputs.cache-hit != 'true' }}
+        run: |
+          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/theos/sdks/
+          cd sdks
+          git sparse-checkout set --no-cone iPhoneOS16.5.sdk
+          git checkout
+          mv *.sdk $THEOS/sdks
+      - name: Checkout own repository
+        uses: actions/checkout@v6
+        with:
+          path: own-repo
+      - name: Build YouTubeProExtras
+        run: |
+          set -o pipefail
+          cd own-repo/extras/YouTubeProExtras && make clean package DEBUG=0 FINALPACKAGE=1 2>&1 | tee ../../../extras-build.log
+          ls -la packages/
+          mkdir -p ../../../deb-extract
+          dpkg-deb -x packages/*.deb ../../../deb-extract
+          find ../../../deb-extract -name "*.dylib" -exec ls -la {} \;
+          cp $(find ../../../deb-extract -name "YouTubeProExtras.dylib" | head -1) ../../../YouTubeProExtras.dylib
+      - name: Upload dylib to extras-build release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view extras-build --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create extras-build --repo "${{ github.repository }}" --prerelease --title "extras build" --notes "YouTubeProExtras dylib build output"
+          gh release upload extras-build YouTubeProExtras.dylib --clobber --repo "${{ github.repository }}"
