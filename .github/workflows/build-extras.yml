@@ -20,6 +20,10 @@ jobs:
             extras/YouTubeProExtras/Tweak.m \
             extras/YouTubeProExtras/Translations.m \
             extras/YouTubeProExtras/Pro.m \
+            extras/YouTubeProExtras/Download.m \
+            extras/YouTubeProExtras/Sponsor.m \
+            extras/YouTubeProExtras/Misc.m \
+            extras/YouTubeProExtras/Shorts.m \
             -o YouTubeProExtras.dylib
           otool -L YouTubeProExtras.dylib
           if otool -L YouTubeProExtras.dylib | grep -qiE 'CydiaSubstrate|ellekit'; then
