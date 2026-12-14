@@ -1363,6 +1363,10 @@ static void YTPEInstallSpeedGestureFix(void) {
 // adding our own center + button to the pivot bar when it shows
 // 4 or fewer items; tapping routes to the FEuploads pivot
 // identifier through the pivot bar view controller / delegate.
+@interface YTPECreateTapTarget : NSObject
++ (instancetype)shared;
+- (void)tapped:(id)sender;
+@end
 static __weak id ytpe_pivotVC = nil;
 static const void *kYTPECreateButtonKey = &kYTPECreateButtonKey;
 
@@ -1430,10 +1434,6 @@ static void YTPEEnsureCreateButton(UIView *bar) {
 }
 
 
-@interface YTPECreateTapTarget : NSObject
-+ (instancetype)shared;
-- (void)tapped:(id)sender;
-@end
 @implementation YTPECreateTapTarget
 + (instancetype)shared {
     static YTPECreateTapTarget *s;
