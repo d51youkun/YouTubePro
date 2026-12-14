@@ -53,10 +53,205 @@ static NSString *GetCacheSize() {
 + (NSArray *)settingsCategoryOrder {
     NSArray *order = %orig;
     NSMutableArray *mutableOrder = [order mutableCopy];
-    NSUInteger insertIndex = [order indexOfObject:@(1)];
-    if (insertIndex != NSNotFound)
-        [mutableOrder insertObject:@(YTLiteSection) atIndex:insertIndex + 1];
+    if (![mutableOrder containsObject:@(YTLiteSection)]) {
+        NSUInteger insertIndex = [order indexOfObject:@(1)];
+        if (insertIndex != NSNotFound)
+            [mutableOrder insertObject:@(YTLiteSection) atIndex:insertIndex + 1];
+        else
+            [mutableOrder addObject:@(YTLiteSection)];
+    }
     return mutableOrder;
+}
+%end
+
+// YouTubePro: grouped settings UI (21.24.3) registers tweak sections via
+// YTSettingsGroupData orderedCategories, not settingsCategoryOrder alone.
+// Without this the YouTubePro section never appears in the settings list.
+@interface YTSettingsGroupData : NSObject
+@property (nonatomic, assign) NSInteger type;
+- (NSArray<NSNumber *> *)orderedCategories;
+@end
+
+%hook YTSettingsGroupData
+- (NSArray<NSNumber *> *)orderedCategories {
+    NSArray<NSNumber *> *orig = %orig;
+    @try {
+        if (self.type != 1) return orig;
+        if ([orig containsObject:@(YTLiteSection)]) return orig;
+        NSMutableArray *mutableCategories = [orig mutableCopy];
+        [mutableCategories insertObject:@(YTLiteSection) atIndex:0];
+        return mutableCategories.copy;
+    } @catch (__unused NSException *e) {
+        return orig;
+    }
+}
+%end
+
+@interface YTAppSettingsGroupPresentationData : NSObject
++ (NSArray<NSNumber *> *)orderedCategoriesForGroupType:(NSInteger)groupType;
+@end
+
+%hook YTAppSettingsGroupPresentationData
++ (NSArray<NSNumber *> *)orderedCategoriesForGroupType:(NSInteger)groupType {
+    NSArray<NSNumber *> *orig = %orig;
+    @try {
+        if (groupType != 1) return orig;
+        if ([orig containsObject:@(YTLiteSection)]) return orig;
+        NSMutableArray *mutableCategories = [orig mutableCopy];
+        [mutableCategories insertObject:@(YTLiteSection) atIndex:0];
+        return mutableCategories.copy;
+    } @catch (__unused NSException *e) {
+        return orig;
+    }
+}
+%end
+
+// YouTubePro: Japanese display-layer replacement for bundled tweaks whose
+// settings hardcode English (no ja bundle). Exact-match only, plus
+// branding/credit patterns, so user content is never rewritten.
+static NSString *YTPFixTweakLabel(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || text.length == 0 || text.length > 300) return text;
+    static NSDictionary<NSString *, NSString *> *map = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        map = @{
+            @"Tweaks": @"調整",
+            @"MaxTube Extras": @"YouTubePro",
+            @"MaxTube extras": @"YouTubePro",
+            @"YouTubePro Extras": @"YouTubePro",
+            @"Default": @"標準",
+            @"Light": @"ライト",
+            @"Almost White": @"ほぼ白",
+            @"Softer": @"柔らかく",
+            @"Slightly Lighter": @"少し明るく",
+            @"Enable Low Contrast Mode": @"低コントラストモードを有効にする",
+            @"Low Contrast Intensity": @"低コントラストの強さ",
+            @"Restart YouTube after changing any option.": @"オプションを変更したらYouTubeを再起動してください。",
+            @"Restart YouTube after changing this option.": @"このオプションを変更したらYouTubeを再起動してください。",
+            @"Reduces UI contrast for a more comfortable viewing experience. Some UI elements are still unaffected due to legacy code and will be updated in a future release.": @"UIのコントラストを下げて見やすくします。一部のUI要素は旧コードのためまだ影響を受けず、今後のリリースで更新されます。",
+            @"Enable Gonerino": @"Gonerinoを有効にする",
+            @"Blocked Content": @"ブロック済みコンテンツ",
+            @"Blocked Channels": @"ブロック済みチャンネル",
+            @"Blocked Videos": @"ブロック済み動画",
+            @"Blocked Words": @"ブロック済みワード",
+            @"Add Channel": @"チャンネルを追加",
+            @"Add Word": @"ワードを追加",
+            @"Block channel": @"チャンネルをブロック",
+            @"Block video": @"動画をブロック",
+            @"Block a new channel": @"新しいチャンネルをブロック",
+            @"Block a new word or phrase": @"新しいワードやフレーズをブロック",
+            @"Channel Name": @"チャンネル名",
+            @"Word or phrase": @"ワードまたはフレーズ",
+            @"Enter a word or phrase to block": @"ブロックするワードやフレーズを入力",
+            @"Enter the channel name to block": @"ブロックするチャンネル名を入力",
+            @"Check for Updates": @"アップデートを確認",
+            @"Check for Gonerino updates on launch": @"起動時にGonerinoのアップデートを確認",
+            @"Display the quick toggle in the top navigation bar": @"上部ナビゲーションバーにクイック切り替えを表示",
+            @"Show Gonerino Button": @"Gonerinoボタンを表示",
+            @"Export Settings": @"設定を書き出す",
+            @"Import Settings": @"設定を読み込む",
+            @"Remove blocked content from YouTube feeds": @"YouTubeフィードからブロック済みコンテンツを削除",
+            @"Block 'People also watched'": @"「他の人はこちらも視聴」をブロック",
+            @"Block 'You might also like'": @"「こちらもおすすめ」をブロック",
+            @"Search channels": @"チャンネルを検索",
+            @"Search videos": @"動画を検索",
+            @"Search words": @"ワードを検索",
+            @"No blocked videos": @"ブロック済み動画はありません",
+            @"Unknown Channel": @"不明なチャンネル",
+            @"Enable VolumeBoostYT": @"音量ブーストを有効にする",
+            @"Allow custom right-edge pan volume gesture": @"右端スワイプの音量ジェスチャーを許可",
+            @"Return YouTube Dislike": @"低評価数を表示",
+            @"Add to Queue": @"キューに追加",
+            @"Open Queue": @"キューを開く",
+            @"Play Next": @"次に再生",
+            @"Queue": @"キュー",
+            @"Enable YTLocalQueue": @"ローカルキューを有効にする",
+            @"Adds a local video queue with Add to Queue, Play Next and Queue controls.": @"「キューに追加」「次に再生」などのローカル動画キューを追加します。",
+            @"Playback Client": @"再生クライアント",
+            @"Playback Client Spoof": @"再生クライアント偽装",
+            @"Spoof the YouTube playback client to fix playback issues.": @"再生の問題を直すためYouTube再生クライアントを偽装します。",
+            @"Enabled": @"有効",
+            @"Advanced": @"詳細設定",
+            @"About": @"情報",
+            @"Version": @"バージョン",
+            @"Cancel": @"キャンセル",
+            @"Delete": @"削除",
+            @"Add": @"追加",
+            @"Settings": @"設定",
+            @"Support": @"サポート",
+            @"Donate": @"寄付",
+            @"Words": @"ワード",
+            @"Videos": @"動画",
+            @"Channels": @"チャンネル",
+            @"Filtering": @"フィルタリング",
+            @"Video quality for Wi-Fi": @"Wi-Fi時の画質",
+            @"Video quality for Cellular": @"モバイルデータ時の画質",
+            @"Video quality for Wi-Fi with AirPlay": @"Wi-Fi＋AirPlay時の画質",
+            @"Video quality for Cellular with AirPlay": @"モバイルデータ＋AirPlay時の画質",
+            @"Video quality for Low Power Mode": @"低電力モード時の画質",
+            @"Cellular": @"モバイルデータ",
+            @"Wi-Fi with AirPlay": @"Wi-Fi＋AirPlay",
+            @"Cellular with AirPlay": @"モバイルデータ＋AirPlay",
+            @"Low Power Mode": @"低電力モード",
+            // Left settings menu tweak names
+            @"YTLowContrastMode": @"低コントラスト",
+            @"LowContrastMode": @"低コントラスト",
+            @"YouChooseQuality": @"画質選択",
+            @"YTweaks": @"YTweaks調整",
+            @"VolumeBoostYT": @"音量ブースト",
+            @"DontEatMyContent": @"コンテンツ保持",
+            @"YouPiP": @"PiP再生",
+            @"YouQuality": @"画質固定",
+            @"YouSpeed": @"速度調整",
+            @"YouLoop": @"ループ再生",
+            @"YouMute": @"ミュート",
+            @"YouShare": @"共有拡張",
+            @"YouGetCaption": @"字幕取得",
+            @"YTUHD": @"高画質再生",
+            @"YTABConfig": @"A/B設定",
+            @"YTVideoOverlay": @"動画のオーバーレイ",
+            @"YTLocalQueue": @"ローカルキュー",
+            @"YTPlaybackFix": @"再生修正",
+            @"YouGroupSettings": @"設定グループ",
+            @"Gonerino": @"Gonerino（ブロック）",
+        };
+    });
+    NSString *hit = map[text];
+    if (hit) return hit;
+    if (![text containsString:@"Mark02"] && ![text containsString:@"MaxTube"] &&
+        ![text containsString:@"YTLowContrastMode"] && ![text containsString:@"YTLocalQueue"] &&
+        ![text containsString:@"YTPlaybackFix"]) return text;
+    NSString *fixed = text;
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"YTLowContrastMode" withString:@"低コントラスト"];
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"YTLocalQueue" withString:@"ローカルキュー"];
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"YTPlaybackFix" withString:@"再生修正"];
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"MaxTube Extras" withString:@"YouTubePro"];
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"MaxTube" withString:@"YouTubePro"];
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"by Mark02-2012" withString:@"by 夏村洋平"];
+    fixed = [fixed stringByReplacingOccurrencesOfString:@"Mark02-2012" withString:@"夏村洋平"];
+    return fixed;
+}
+
+%hook UILabel
+- (void)setText:(NSString *)text {
+    %orig(YTPFixTweakLabel(text));
+}
+- (void)setAttributedText:(NSAttributedString *)text {
+    @try {
+        if ([text isKindOfClass:[NSAttributedString class]] && text.length) {
+            NSString *fixed = YTPFixTweakLabel(text.string);
+            if (fixed && ![fixed isEqualToString:text.string]) {
+                NSMutableAttributedString *m = [[NSMutableAttributedString alloc] initWithString:fixed];
+                if (text.length) {
+                    NSDictionary *attrs = [text attributesAtIndex:0 effectiveRange:NULL];
+                    if (attrs.count) [m addAttributes:attrs range:NSMakeRange(0, fixed.length)];
+                }
+                %orig(m);
+                return;
+            }
+        }
+    } @catch (__unused NSException *e) {}
+    %orig;
 }
 %end
 
