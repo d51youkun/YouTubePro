@@ -1360,6 +1360,80 @@ static void YTPEInstallSpeedGestureFix(void) {
     }
 }
 
+#pragma mark - Keep first-launch UI (frosted pivot bar OFF)
+// Device: stock 21.50.4 first launch shows the standard full-width
+// bottom bar; from the second launch the server config enables the
+// ModernIa frosted floating pill bar. User likes the initial UI and
+// wants it fixed always. Force every frosted/modernIa pivot-bar
+// BOOL getter OFF (optOutOfFrostedPivotBar -> YES), scanning all
+// loaded classes for the classes that actually define them, with
+// no-arg BOOL verification. Re-assert at 2s/6s in case config or
+// another tweak re-hooks after our constructor.
+static BOOL ytpe_frostedReturnYES(id self, SEL _cmd) { return YES; }
+static BOOL ytpe_frostedReturnNO(id self, SEL _cmd) { return NO; }
+
+static void YTPEInstallFrostedOff(void) {
+    @try {
+        static NSArray<NSString *> *noNames = nil;
+        static NSArray<NSString *> *yesNames = nil;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            noNames = @[
+                @"mainAppCoreClientEnableModernIaFrostedPivotBar",
+                @"mainAppCoreClientEnableModernIaFrostedBottomBar",
+                @"mainAppCoreClientEnableModernIaTopAndBottomBarIconRefresh",
+                @"mainAppCoreClientEnableModernIaBottomBarHeightChange",
+                @"mainAppCoreClientEnableModernIaFrostedPivotBarClipped",
+                @"mainAppCoreClientEnableModernIaFrostedPivotBarUpdatedBackdrop",
+                @"mainAppCoreClientEnableModernIaFrostedPivotBarInvalidateOnMarginChange",
+                @"mainAppCoreClientEnableModernIaOpacityPivotBar",
+                @"mainAppCoreClientEnableModernIaBottomBarFabFix",
+                @"mainAppCoreClientEnableModernIaBottomBarIncognitoModeFix",
+                @"mainAppCoreClientEnableModernIaFeedStretchBottom",
+                @"mainAppCoreClientEnableModernIaPostTransitionInsetFix",
+                @"mainAppCoreClientIosEnableModernIaFrostedBottomBarFixForSearch",
+                @"isFrostedPivotBarPermitted",
+                @"enableModernIaFrostedBottomBar",
+                @"enableModernIaBottomBarHeightChange",
+                @"enableModernIaTopAndBottomBarIconRefresh",
+                @"enableModernIaFrostedBottomBarFixForSearch",
+            ];
+            yesNames = @[@"optOutOfFrostedPivotBar"];
+        });
+        NSMutableDictionary<NSValue *, NSNumber *> *targets =
+            [NSMutableDictionary dictionary];
+        for (NSString *n in noNames)
+            targets[[NSValue valueWithPointer:NSSelectorFromString(n)]] = @NO;
+        for (NSString *n in yesNames)
+            targets[[NSValue valueWithPointer:NSSelectorFromString(n)]] = @YES;
+
+        unsigned int classCount = 0;
+        Class *classes = objc_copyClassList(&classCount);
+        if (!classes) return;
+        for (unsigned int i = 0; i < classCount; i++) {
+            Class c = classes[i];
+            unsigned int methodCount = 0;
+            Method *methods = class_copyMethodList(c, &methodCount);
+            if (!methods) continue;
+            for (unsigned int j = 0; j < methodCount; j++) {
+                SEL sel = method_getName(methods[j]);
+                NSNumber *want = targets[[NSValue valueWithPointer:sel]];
+                if (!want) continue;
+                const char *types = method_getTypeEncoding(methods[j]);
+                if (!types || (types[0] != 'B' && types[0] != 'c') ||
+                    method_getNumberOfArguments(methods[j]) != 2) continue;
+                IMP imp = want.boolValue ? (IMP)ytpe_frostedReturnYES
+                                         : (IMP)ytpe_frostedReturnNO;
+                if (method_getImplementation(methods[j]) != imp) {
+                    method_setImplementation(methods[j], imp);
+                }
+            }
+            free(methods);
+        }
+        free(classes);
+    } @catch (__unused NSException *e) {}
+}
+
 #pragma mark - Constructor
 
 __attribute__((constructor))
@@ -1368,6 +1442,15 @@ static void YTPEInit(void) {
         YTPEApplyDefaults();
         YTPEInstallCompatShims();
         YTPEInstallSpeedGestureFix();
+        YTPEInstallFrostedOff();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            YTPEInstallFrostedOff();
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            YTPEInstallFrostedOff();
+        });
 
         Method m1 = class_getInstanceMethod([NSBundle class],
             @selector(localizedStringForKey:value:table:));
