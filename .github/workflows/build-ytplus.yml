@@ -31,4 +31,4 @@ jobs:
           gh release upload build build.log --clobber --repo "${{ github.repository }}" || true
           find .theos packages -name '*.deb' -exec gh release upload build {} --clobber --repo "${{ github.repository }}" \; || true
           find .theos -name 'YTLite.dylib' -exec cp {} YTLite.dylib \; || true
-          if [ -f YTLite.dylib ]; then otool -L YTLite.dylib; gh release upload build YTLite.dylib --clobber --repo "${{ github.repository }}"; fi
+          if [ -f YTLite.dylib ]; then install_name_tool -change /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate @rpath/CydiaSubstrate.framework/CydiaSubstrate YTLite.dylib; otool -L YTLite.dylib; gh release upload build YTLite.dylib --clobber --repo "${{ github.repository }}"; fi
