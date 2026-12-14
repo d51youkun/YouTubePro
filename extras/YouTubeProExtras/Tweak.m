@@ -256,7 +256,7 @@ static void YTPEApplyDefaults(void) {
             [defaults synchronize];
             return;
         }
-        NSDictionary *values = @{ @"FEshorts", @"FEuploads", @"FEsubscriptions", @"FElibrary"],
+        NSDictionary *values = @{
             @"adjustByFinger": @NO,
             @"autoGenCaps": @YES,
             @"cellQualityIndex": @1,
