@@ -32,6 +32,7 @@ static NSString *accessGroupID() {
 %hook YTVersionUtils
 + (NSString *)appName { return YT_NAME; }
 + (NSString *)appID { return YT_BUNDLE_ID; }
++ (NSString *)appVersion { return @"21.24.3"; }
 %end
 
 %hook GCKBUtils
