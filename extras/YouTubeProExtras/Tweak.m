@@ -230,24 +230,6 @@ static void YTPEApplyDefaults(void) {
         // passthrough) even after the user imports their plist
         // (which carries speedIndex=3). Force on every launch.
         [defaults setInteger:1 forKey:@"speedIndex"];
-        // 1.5.1: no UI tweaks. Neutralize UI-altering YTLite keys on
-        // every launch (also after plist import) so the official
-        // 21.50.4 UI stays exactly as stock.
-        // 1.5.5 extras-only: do NOT touch activeTabs / pivot bar.
-        [defaults setInteger:0 forKey:@"logoIndex"];
-        [defaults setInteger:0 forKey:@"startupAnimation"];
-        for (NSString *uiKey in @[@"hideAutoplay", @"hideMixPlaylists",
-                @"carouselNoShopping", @"carouselNoTrends",
-                @"playerNoHype", @"playerNoRemix", @"playerNoReport",
-                @"playerNoStopAds", @"playerNoThanks",
-                @"shortsNoAudioButton", @"shortsNoProducts",
-                @"shortsNoRemix", @"shortsNoSuggestion",
-                @"noWatermarks", @"portraitFullscreen",
-                @"ytlMuteButton", @"classicQuality",
-                @"oldYTUI", @"hideTabBarLabels", @"tabBarLabels",
-                @"floatingTabBar", @"oldPivotBar", @"classicTabBar"]) {
-            [defaults setBool:NO forKey:uiKey];
-        }
         if ([defaults floatForKey:@"playbackRate"] == 3.0f) {
             [defaults removeObjectForKey:@"playbackRate"];
         }
@@ -1354,81 +1336,6 @@ static void YTPEInstallSpeedGestureFix(void) {
     }
 }
 
-#pragma mark - Keep first-launch UI (frosted pivot bar OFF)
-// Device: stock 21.50.4 first launch shows the standard full-width
-// bottom bar; from the second launch the server config enables the
-// ModernIa frosted floating pill bar. User likes the initial UI and
-// wants it fixed always. Force every frosted/modernIa pivot-bar
-// BOOL getter OFF (optOutOfFrostedPivotBar -> YES), scanning all
-// loaded classes for the classes that actually define them, with
-// no-arg BOOL verification. Re-assert at 2s/6s in case config or
-// another tweak re-hooks after our constructor.
-static BOOL ytpe_frostedReturnYES(id self, SEL _cmd) { return YES; }
-static BOOL ytpe_frostedReturnNO(id self, SEL _cmd) { return NO; }
-
-static void YTPEInstallFrostedOff(void) {
-    @try {
-        static NSArray<NSString *> *noNames = nil;
-        static NSArray<NSString *> *yesNames = nil;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            noNames = @[
-                @"mainAppCoreClientEnableModernIaFrostedPivotBar",
-                @"mainAppCoreClientEnableModernIaFrostedBottomBar",
-                @"mainAppCoreClientEnableModernIaTopAndBottomBarIconRefresh",
-                @"mainAppCoreClientEnableModernIaBottomBarHeightChange",
-                @"mainAppCoreClientEnableModernIaFrostedPivotBarClipped",
-                @"mainAppCoreClientEnableModernIaFrostedPivotBarUpdatedBackdrop",
-                @"mainAppCoreClientEnableModernIaFrostedPivotBarInvalidateOnMarginChange",
-                @"mainAppCoreClientEnableModernIaOpacityPivotBar",
-                @"mainAppCoreClientEnableModernIaBottomBarFabFix",
-                @"mainAppCoreClientEnableModernIaBottomBarIncognitoModeFix",
-                @"mainAppCoreClientEnableModernIaFeedStretchBottom",
-                @"mainAppCoreClientEnableModernIaPostTransitionInsetFix",
-                @"mainAppCoreClientIosEnableModernIaFrostedBottomBarFixForSearch",
-                @"isFrostedPivotBarPermitted",
-                @"enableModernIaFrostedBottomBar",
-                @"enableModernIaBottomBarHeightChange",
-                @"enableModernIaTopAndBottomBarIconRefresh",
-                @"enableModernIaFrostedBottomBarFixForSearch",
-            ];
-            yesNames = @[@"optOutOfFrostedPivotBar"];
-        });
-        NSMutableDictionary<NSValue *, NSNumber *> *targets =
-            [NSMutableDictionary dictionary];
-        for (NSString *n in noNames)
-            targets[[NSValue valueWithPointer:NSSelectorFromString(n)]] = @NO;
-        for (NSString *n in yesNames)
-            targets[[NSValue valueWithPointer:NSSelectorFromString(n)]] = @YES;
-
-        unsigned int classCount = 0;
-        Class *classes = objc_copyClassList(&classCount);
-        if (!classes) return;
-        for (unsigned int i = 0; i < classCount; i++) {
-            Class c = classes[i];
-            unsigned int methodCount = 0;
-            Method *methods = class_copyMethodList(c, &methodCount);
-            if (!methods) continue;
-            for (unsigned int j = 0; j < methodCount; j++) {
-                SEL sel = method_getName(methods[j]);
-                NSNumber *want = targets[[NSValue valueWithPointer:sel]];
-                if (!want) continue;
-                const char *types = method_getTypeEncoding(methods[j]);
-                if (!types || (types[0] != 'B' && types[0] != 'c') ||
-                    method_getNumberOfArguments(methods[j]) != 2) continue;
-                IMP imp = want.boolValue ? (IMP)ytpe_frostedReturnYES
-                                         : (IMP)ytpe_frostedReturnNO;
-                if (method_getImplementation(methods[j]) != imp) {
-                    method_setImplementation(methods[j], imp);
-                }
-            }
-            free(methods);
-        }
-        free(classes);
-    } @catch (__unused NSException *e) {}
-}
-
-
 #pragma mark - 1.5.4 Settings plist export/import (footer buttons)
 
 // YTLite settings page is a DVNTableViewController. Add a footer with
@@ -1565,6 +1472,7 @@ static void YTPEAlert(UIView *view, NSString *title, NSString *msg) {
             }
         }
         // Re-assert invariants the imported plist must not break.
+        [d setInteger:1 forKey:@"speedIndex"];
         [d synchronize];
         YTPEAlert(controller.view, @"設定を読み込み",
             [NSString stringWithFormat:
@@ -1633,102 +1541,6 @@ static void ytpe_dvnViewDidAppear(id self, SEL _cmd, BOOL animated) {
     YTPEInstallPlistFooter((UIViewController *)self);
 }
 
-#pragma mark - 1.5.4 Own hold-to-2x (independent of YTLite)
-
-// Extras-only build had working official 2x; with YTLite it still
-// fails, so implement it ourselves: intercept the official
-// speedmaster long-press (extras loads last, so our IMP replaces
-// YTLite's hook) and drive the current AVPlayer rate directly.
-// Swipe down while holding locks 2x; next hold unlocks.
-static __weak AVPlayer *ytpe_currentPlayer = nil;
-static BOOL ytpe_2xLocked = NO;
-static BOOL ytpe_2xActive = NO;
-static float ytpe_rateBefore2x = 1.0f;
-static CGPoint ytpe_2xStartPoint;
-
-static void (*orig_avplayerPlay)(id, SEL);
-static void ytpe_avplayerPlay(id self, SEL _cmd) {
-    ytpe_currentPlayer = (AVPlayer *)self;
-    if (orig_avplayerPlay) orig_avplayerPlay(self, _cmd);
-}
-static void (*orig_avplayerSetRate)(id, SEL, float);
-static void ytpe_avplayerSetRate(id self, SEL _cmd, float rate) {
-    if (rate > 0) ytpe_currentPlayer = (AVPlayer *)self;
-    if (orig_avplayerSetRate) orig_avplayerSetRate(self, _cmd, rate);
-}
-static void YTPESetRate(float rate) {
-    @try {
-        AVPlayer *p = ytpe_currentPlayer;
-        if (p && orig_avplayerSetRate)
-            orig_avplayerSetRate(p, @selector(setRate:), rate);
-    } @catch (__unused NSException *e) {}
-}
-static void YTPEHandleHold2x(UIGestureRecognizer *gr) {
-    @try {
-        if (![gr isKindOfClass:[UIGestureRecognizer class]]) return;
-        switch (gr.state) {
-            case UIGestureRecognizerStateBegan:
-                ytpe_2xStartPoint = [gr locationInView:gr.view];
-                if (ytpe_2xLocked) {
-                    ytpe_2xLocked = NO;
-                    ytpe_2xActive = NO;
-                    YTPESetRate(ytpe_rateBefore2x > 0 ? ytpe_rateBefore2x : 1.0f);
-                } else {
-                    AVPlayer *p = ytpe_currentPlayer;
-                    ytpe_rateBefore2x = p ? p.rate : 1.0f;
-                    if (ytpe_rateBefore2x <= 0) ytpe_rateBefore2x = 1.0f;
-                    ytpe_2xActive = YES;
-                    YTPESetRate(2.0f);
-                }
-                break;
-            case UIGestureRecognizerStateChanged:
-                if (ytpe_2xActive && !ytpe_2xLocked) {
-                    CGPoint now = [gr locationInView:gr.view];
-                    if (now.y - ytpe_2xStartPoint.y > 60) ytpe_2xLocked = YES;
-                }
-                break;
-            case UIGestureRecognizerStateEnded:
-            case UIGestureRecognizerStateCancelled:
-            case UIGestureRecognizerStateFailed:
-                if (ytpe_2xActive && !ytpe_2xLocked) {
-                    ytpe_2xActive = NO;
-                    YTPESetRate(ytpe_rateBefore2x > 0 ? ytpe_rateBefore2x : 1.0f);
-                }
-                break;
-            default: break;
-        }
-    } @catch (__unused NSException *e) {}
-}
-static void ytpe_speedmasterLongPress(id self, SEL _cmd, id gr) {
-    YTPEHandleHold2x((UIGestureRecognizer *)gr);
-}
-static void YTPEInstallOwn2x(void) {
-    if ((NSClassFromString(@"AVPlayer"))) {
-        orig_avplayerPlay = (void *)YTPESwizzle([AVPlayer class],
-            @selector(play), (IMP)ytpe_avplayerPlay, NO);
-        orig_avplayerSetRate = (void *)YTPESwizzle([AVPlayer class],
-            @selector(setRate:), (IMP)ytpe_avplayerSetRate, NO);
-    }
-    for (NSString *name in @[@"YTSpeedmasterController",
-                             @"YTReelSpeedmasterControllerImpl"]) {
-        Class c = NSClassFromString(name);
-        if (!c) continue;
-        for (NSString *selName in
-                @[@"speedmasterDidLongPressWithRecognizer:",
-                  @"didLongPressForSpeedmaster:"]) {
-            SEL sel = NSSelectorFromString(selName);
-            if (class_getInstanceMethod(c, sel)) {
-                YTPESwizzle(c, sel, (IMP)ytpe_speedmasterLongPress, NO);
-            }
-        }
-    }
-    Class dvn = NSClassFromString(@"DVNTableViewController");
-    if (dvn) {
-        orig_dvnViewDidAppear = (void *)YTPESwizzle(dvn,
-            @selector(viewDidAppear:), (IMP)ytpe_dvnViewDidAppear, NO);
-    }
-}
-
 #pragma mark - Constructor
 
 __attribute__((constructor))
@@ -1736,17 +1548,7 @@ static void YTPEInit(void) {
     @autoreleasepool {
         YTPEApplyDefaults();
         YTPEInstallCompatShims();
-        // 1.5.5: no YTLite -> official hold-to-2x untouched.
-        YTPEInstallFrostedOff();
-        // 1.5.5: own-2x intercept not installed (official works).
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            YTPEInstallFrostedOff();
-        });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            YTPEInstallFrostedOff();
-        });
+        YTPEInstallSpeedGestureFix();
 
         Method m1 = class_getInstanceMethod([NSBundle class],
             @selector(localizedStringForKey:value:table:));
