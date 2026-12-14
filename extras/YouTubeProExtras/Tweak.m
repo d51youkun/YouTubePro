@@ -233,12 +233,12 @@ static void YTPEApplyDefaults(void) {
         // 1.5.1: no UI tweaks. Neutralize UI-altering YTLite keys on
         // every launch (also after plist import) so the official
         // 21.50.4 UI stays exactly as stock.
-        // 1.5.2: do NOT delete activeTabs. YTLite reads it while
-        // building the pivot bar on the next launch and a missing
-        // value can crash at open (1.5.1). Pin the official
-        // 21.50.4 four-tab set instead (valid array, stock UI).
+        // 1.5.4: pin the official logged-in five-tab set including
+        // create (FEuploads). The 1.5.2 four-tab pin was what kept
+        // the bar in the old 4-tab (logged-out) form on device.
         [defaults setObject:@[@"FEwhat_to_watch", @"FEshorts",
-                              @"FEsubscriptions", @"FElibrary"]
+                              @"FEuploads", @"FEsubscriptions",
+                              @"FElibrary"]
                      forKey:@"activeTabs"];
         [defaults setInteger:0 forKey:@"logoIndex"];
         [defaults setInteger:0 forKey:@"startupAnimation"];
@@ -1283,6 +1283,10 @@ static void ytpe_defaultsSetObject(id self, SEL _cmd, id value, id key) {
         @try {
             if ([key isKindOfClass:[NSString class]] &&
                 [key isEqualToString:@"speedIndex"]) value = @1;
+            if ([key isKindOfClass:[NSString class]] &&
+                [key isEqualToString:@"activeTabs"])
+                value = @[@"FEwhat_to_watch", @"FEshorts", @"FEuploads",
+                          @"FEsubscriptions", @"FElibrary"];
         } @catch (__unused NSException *e) {}
         inGuard = NO;
     }
@@ -1434,6 +1438,311 @@ static void YTPEInstallFrostedOff(void) {
     } @catch (__unused NSException *e) {}
 }
 
+
+#pragma mark - 1.5.4 Settings plist export/import (footer buttons)
+
+// YTLite settings page is a DVNTableViewController. Add a footer with
+// export/import buttons below the last row (Discord RPC連携) instead
+// of guessing its private model classes.
+@interface YTPEPlistIO : NSObject <UIDocumentPickerDelegate>
++ (instancetype)shared;
+- (void)exportSettings:(UIButton *)sender;
+- (void)importSettings:(UIButton *)sender;
+@end
+
+static UIViewController *YTPEPresenter(UIView *view) {
+    UIResponder *r = view;
+    while (r && ![r isKindOfClass:[UIViewController class]])
+        r = r.nextResponder;
+    UIViewController *vc = (UIViewController *)r;
+    if (!vc) {
+        UIWindow *w = UIApplication.sharedApplication.keyWindow;
+        vc = w.rootViewController;
+    }
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+static void YTPEAlert(UIView *view, NSString *title, NSString *msg) {
+    @try {
+        UIAlertController *a = [UIAlertController
+            alertControllerWithTitle:title message:msg
+            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK"
+            style:UIAlertActionStyleDefault handler:nil]];
+        [YTPEPresenter(view) presentViewController:a animated:YES completion:nil];
+    } @catch (__unused NSException *e) {}
+}
+
+@implementation YTPEPlistIO
++ (instancetype)shared {
+    static YTPEPlistIO *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [YTPEPlistIO new]; });
+    return s;
+}
+- (void)exportSettings:(UIButton *)sender {
+    @try {
+        NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:kSuite];
+        NSDictionary *all = d.dictionaryRepresentation ?: @{};
+        NSMutableDictionary *out = [NSMutableDictionary dictionary];
+        for (NSString *k in all) {
+            if ([k hasPrefix:@"__ytpe_"]) continue;
+            id v = all[k];
+            if ([v isKindOfClass:[NSString class]] ||
+                [v isKindOfClass:[NSNumber class]] ||
+                [v isKindOfClass:[NSArray class]] ||
+                [v isKindOfClass:[NSDictionary class]] ||
+                [v isKindOfClass:[NSDate class]] ||
+                [v isKindOfClass:[NSData class]])
+                out[k] = v;
+        }
+        NSData *data = [NSPropertyListSerialization
+            dataWithPropertyList:out format:NSPropertyListXMLFormat_v1_0
+            options:0 error:nil];
+        if (!data) { YTPEAlert(sender, @"設定を書き出し", @"書き出しに失敗しました"); return; }
+        NSString *path = [NSTemporaryDirectory()
+            stringByAppendingPathComponent:@"com.dvntm.ytlite.plist"];
+        [data writeToFile:path atomically:YES];
+        UIActivityViewController *share = [[UIActivityViewController alloc]
+            initWithActivityItems:@[[NSURL fileURLWithPath:path]]
+            applicationActivities:nil];
+        UIViewController *vc = YTPEPresenter(sender);
+        share.popoverPresentationController.sourceView = sender;
+        share.popoverPresentationController.sourceRect = sender.bounds;
+        [vc presentViewController:share animated:YES completion:nil];
+    } @catch (__unused NSException *e) {
+        YTPEAlert(sender, @"設定を書き出し", @"書き出しに失敗しました");
+    }
+}
+- (void)importSettings:(UIButton *)sender {
+    @try {
+        UIDocumentPickerViewController *picker = nil;
+        Class ut = NSClassFromString(@"UTType");
+        if (ut && [UIDocumentPickerViewController
+                instancesRespondToSelector:@selector(initForOpeningContentTypes:)]) {
+            id plistType = ((id (*)(id, SEL, NSString *))objc_msgSend)(
+                ut, @selector(typeWithIdentifier:), @"public.property-list");
+            id dataType = ((id (*)(id, SEL, NSString *))objc_msgSend)(
+                ut, @selector(typeWithIdentifier:), @"public.data");
+            picker = [[UIDocumentPickerViewController alloc]
+                initForOpeningContentTypes:@[plistType, dataType]];
+        } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            picker = [[UIDocumentPickerViewController alloc]
+                initWithDocumentTypes:@[@"public.property-list", @"public.data"]
+                inMode:UIDocumentPickerModeImport];
+#pragma clang diagnostic pop
+        }
+        picker.delegate = self;
+        picker.allowsMultipleSelection = NO;
+        [YTPEPresenter(sender) presentViewController:picker
+                                            animated:YES completion:nil];
+    } @catch (__unused NSException *e) {
+        YTPEAlert(sender, @"設定を読み込み", @"ファイル選択を開けませんでした");
+    }
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    @try {
+        NSURL *url = urls.firstObject;
+        if (!url) return;
+        BOOL scoped = [url startAccessingSecurityScopedResource];
+        NSData *data = [NSData dataWithContentsOfURL:url];
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        id parsed = data ? [NSPropertyListSerialization
+            propertyListWithData:data options:0 format:nil error:nil] : nil;
+        if (![parsed isKindOfClass:[NSDictionary class]]) {
+            YTPEAlert(controller.view, @"設定を読み込み",
+                      @"plistとして読み込めませんでした");
+            return;
+        }
+        NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:kSuite];
+        NSUInteger applied = 0;
+        for (NSString *k in (NSDictionary *)parsed) {
+            if (![k isKindOfClass:[NSString class]]) continue;
+            if ([k hasPrefix:@"__ytpe_"]) continue;
+            id v = ((NSDictionary *)parsed)[k];
+            if ([v isKindOfClass:[NSString class]] ||
+                [v isKindOfClass:[NSNumber class]] ||
+                [v isKindOfClass:[NSArray class]] ||
+                [v isKindOfClass:[NSDictionary class]] ||
+                [v isKindOfClass:[NSDate class]] ||
+                [v isKindOfClass:[NSData class]]) {
+                [d setObject:v forKey:k];
+                applied++;
+            }
+        }
+        // Re-assert invariants the imported plist must not break.
+        [d setInteger:1 forKey:@"speedIndex"];
+        [d setObject:@[@"FEwhat_to_watch", @"FEshorts", @"FEuploads",
+                       @"FEsubscriptions", @"FElibrary"]
+              forKey:@"activeTabs"];
+        [d synchronize];
+        YTPEAlert(controller.view, @"設定を読み込み",
+            [NSString stringWithFormat:
+                @"%lu件の設定を読み込みました。アプリを再起動してください。",
+                (unsigned long)applied]);
+    } @catch (__unused NSException *e) {
+        YTPEAlert(controller.view, @"設定を読み込み", @"読み込みに失敗しました");
+    }
+}
+@end
+
+static BOOL YTPEViewContainsText(UIView *view, NSString *needle, int depth) {
+    if (!view || depth > 10) return NO;
+    if ([view isKindOfClass:[UILabel class]] &&
+        [((UILabel *)view).text containsString:needle]) return YES;
+    for (UIView *sub in view.subviews)
+        if (YTPEViewContainsText(sub, needle, depth + 1)) return YES;
+    return NO;
+}
+
+static void YTPEInstallPlistFooter(UIViewController *vc) {
+    @try {
+        if (!vc || objc_getAssociatedObject(vc, @selector(exportSettings:))) return;
+        UITableView *table = nil;
+        if ([vc isKindOfClass:[UITableViewController class]])
+            table = [(UITableViewController *)vc tableView];
+        if (!table) {
+            for (UIView *sub in vc.view.subviews)
+                if ([sub isKindOfClass:[UITableView class]]) {
+                    table = (UITableView *)sub; break;
+                }
+        }
+        if (!table) return;
+        // Only the YTLite/YouTubePro settings page (has Discord RPC row).
+        if (!YTPEViewContainsText(table, @"Discord", 0) &&
+            !YTPEViewContainsText(vc.view, @"Discord", 0)) return;
+        objc_setAssociatedObject(vc, @selector(exportSettings:), @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CGFloat width = table.bounds.size.width > 0
+            ? table.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
+        UIView *footer = [[UIView alloc]
+            initWithFrame:CGRectMake(0, 0, width, 132)];
+        footer.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        NSArray *titles = @[@"設定を書き出し", @"設定を読み込み"];
+        NSArray *sels = @[@"exportSettings:", @"importSettings:"];
+        for (NSUInteger i = 0; i < 2; i++) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+            b.frame = CGRectMake(16, 12 + i * 56, width - 32, 48);
+            b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            [b setTitle:titles[i] forState:UIControlStateNormal];
+            b.titleLabel.font = [UIFont systemFontOfSize:17];
+            b.backgroundColor = [UIColor colorWithWhite:0.16 alpha:1.0];
+            b.layer.cornerRadius = 10;
+            [b addTarget:[YTPEPlistIO shared]
+                  action:NSSelectorFromString(sels[i])
+        forControlEvents:UIControlEventTouchUpInside];
+            [footer addSubview:b];
+        }
+        table.tableFooterView = footer;
+    } @catch (__unused NSException *e) {}
+}
+
+static void (*orig_dvnViewDidAppear)(id, SEL, BOOL);
+static void ytpe_dvnViewDidAppear(id self, SEL _cmd, BOOL animated) {
+    if (orig_dvnViewDidAppear) orig_dvnViewDidAppear(self, _cmd, animated);
+    YTPEInstallPlistFooter((UIViewController *)self);
+}
+
+#pragma mark - 1.5.4 Own hold-to-2x (independent of YTLite)
+
+// Extras-only build had working official 2x; with YTLite it still
+// fails, so implement it ourselves: intercept the official
+// speedmaster long-press (extras loads last, so our IMP replaces
+// YTLite's hook) and drive the current AVPlayer rate directly.
+// Swipe down while holding locks 2x; next hold unlocks.
+static __weak AVPlayer *ytpe_currentPlayer = nil;
+static BOOL ytpe_2xLocked = NO;
+static BOOL ytpe_2xActive = NO;
+static float ytpe_rateBefore2x = 1.0f;
+static CGPoint ytpe_2xStartPoint;
+
+static void (*orig_avplayerPlay)(id, SEL);
+static void ytpe_avplayerPlay(id self, SEL _cmd) {
+    ytpe_currentPlayer = (AVPlayer *)self;
+    if (orig_avplayerPlay) orig_avplayerPlay(self, _cmd);
+}
+static void (*orig_avplayerSetRate)(id, SEL, float);
+static void ytpe_avplayerSetRate(id self, SEL _cmd, float rate) {
+    if (rate > 0) ytpe_currentPlayer = (AVPlayer *)self;
+    if (orig_avplayerSetRate) orig_avplayerSetRate(self, _cmd, rate);
+}
+static void YTPESetRate(float rate) {
+    @try {
+        AVPlayer *p = ytpe_currentPlayer;
+        if (p && orig_avplayerSetRate)
+            orig_avplayerSetRate(p, @selector(setRate:), rate);
+    } @catch (__unused NSException *e) {}
+}
+static void YTPEHandleHold2x(UIGestureRecognizer *gr) {
+    @try {
+        if (![gr isKindOfClass:[UIGestureRecognizer class]]) return;
+        switch (gr.state) {
+            case UIGestureRecognizerStateBegan:
+                ytpe_2xStartPoint = [gr locationInView:gr.view];
+                if (ytpe_2xLocked) {
+                    ytpe_2xLocked = NO;
+                    ytpe_2xActive = NO;
+                    YTPESetRate(ytpe_rateBefore2x > 0 ? ytpe_rateBefore2x : 1.0f);
+                } else {
+                    AVPlayer *p = ytpe_currentPlayer;
+                    ytpe_rateBefore2x = p ? p.rate : 1.0f;
+                    if (ytpe_rateBefore2x <= 0) ytpe_rateBefore2x = 1.0f;
+                    ytpe_2xActive = YES;
+                    YTPESetRate(2.0f);
+                }
+                break;
+            case UIGestureRecognizerStateChanged:
+                if (ytpe_2xActive && !ytpe_2xLocked) {
+                    CGPoint now = [gr locationInView:gr.view];
+                    if (now.y - ytpe_2xStartPoint.y > 60) ytpe_2xLocked = YES;
+                }
+                break;
+            case UIGestureRecognizerStateEnded:
+            case UIGestureRecognizerStateCancelled:
+            case UIGestureRecognizerStateFailed:
+                if (ytpe_2xActive && !ytpe_2xLocked) {
+                    ytpe_2xActive = NO;
+                    YTPESetRate(ytpe_rateBefore2x > 0 ? ytpe_rateBefore2x : 1.0f);
+                }
+                break;
+            default: break;
+        }
+    } @catch (__unused NSException *e) {}
+}
+static void ytpe_speedmasterLongPress(id self, SEL _cmd, id gr) {
+    YTPEHandleHold2x((UIGestureRecognizer *)gr);
+}
+static void YTPEInstallOwn2x(void) {
+    if ((NSClassFromString(@"AVPlayer"))) {
+        orig_avplayerPlay = (void *)YTPESwizzle([AVPlayer class],
+            @selector(play), (IMP)ytpe_avplayerPlay, NO);
+        orig_avplayerSetRate = (void *)YTPESwizzle([AVPlayer class],
+            @selector(setRate:), (IMP)ytpe_avplayerSetRate, NO);
+    }
+    for (NSString *name in @[@"YTSpeedmasterController",
+                             @"YTReelSpeedmasterControllerImpl"]) {
+        Class c = NSClassFromString(name);
+        if (!c) continue;
+        for (NSString *selName in
+                @[@"speedmasterDidLongPressWithRecognizer:",
+                  @"didLongPressForSpeedmaster:"]) {
+            SEL sel = NSSelectorFromString(selName);
+            if (class_getInstanceMethod(c, sel)) {
+                YTPESwizzle(c, sel, (IMP)ytpe_speedmasterLongPress, NO);
+            }
+        }
+    }
+    Class dvn = NSClassFromString(@"DVNTableViewController");
+    if (dvn) {
+        orig_dvnViewDidAppear = (void *)YTPESwizzle(dvn,
+            @selector(viewDidAppear:), (IMP)ytpe_dvnViewDidAppear, NO);
+    }
+}
+
 #pragma mark - Constructor
 
 __attribute__((constructor))
@@ -1443,6 +1752,7 @@ static void YTPEInit(void) {
         YTPEInstallCompatShims();
         YTPEInstallSpeedGestureFix();
         YTPEInstallFrostedOff();
+        YTPEInstallOwn2x();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             YTPEInstallFrostedOff();
