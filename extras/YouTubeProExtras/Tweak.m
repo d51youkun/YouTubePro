@@ -1356,92 +1356,134 @@ static void YTPEInstallSpeedGestureFix(void) {
     }
 }
 
-#pragma mark - Official ModernIa frosted pivot bar (new bottom UI)
-// Device: logged-out My Page already shows the official new bottom
-// UI (4 tabs, person icon); elsewhere the old bar. The new UI is the
-// "ModernIa frosted pivot bar", gated by Cold/Hot config flags
-// (mainAppCoreClientEnableModernIaFrostedPivotBar / ...FrostedBottomBar
-// / ...TopAndBottomBarIconRefresh, isFrostedPivotBarPermitted).
-// Server config apparently enables it only in the logged-out
-// renderer. Force the getters to YES on the config classes so the
-// official mock-liquid-glass bar is used in every state. Our own
-// glass decoration (1.4.6) is removed.
-static BOOL ytpe_returnYES(id self, SEL _cmd) { return YES; }
-static BOOL ytpe_returnNO(id self, SEL _cmd) { return NO; }
+#pragma mark - Create (+) button restore (21.50.4)
+// 21.50.4 ships the official new bottom UI natively, but the create
+// (+) tab is gone from the bar (4 tabs). The frosted config forcing
+// from 1.4.7-1.4.9 is removed: base UI as-is. Restore create by
+// adding our own center + button to the pivot bar when it shows
+// 4 or fewer items; tapping routes to the FEuploads pivot
+// identifier through the pivot bar view controller / delegate.
+static __weak id ytpe_pivotVC = nil;
+static const void *kYTPECreateButtonKey = &kYTPECreateButtonKey;
 
-// 1.4.9: 1.4.8 forced only 2 selectors on a guessed class list and
-// the bottom UI stayed old (wrong class and/or insufficient flags;
-// YTLite itself references isFrostedPivotBarPermitted, so it may be
-// hooking it back to NO). Now scan every loaded class, find the
-// classes that actually define the frosted/modernIa pivot-bar BOOL
-// getters, verify each is a no-arg BOOL getter, and force YES
-// (optOutOfFrostedPivotBar -> NO). Re-run shortly after launch in
-// case another tweak installs its hook after our constructor.
-static void YTPEInstallOfficialNewBottomUI(void) {
+static void ytpe_createButtonTapped(id sender) {
     @try {
-        static NSArray<NSString *> *yesNames = nil;
-        static NSArray<NSString *> *noNames = nil;
-        static NSMutableSet<NSString *> *done = nil;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            yesNames = @[
-                @"mainAppCoreClientEnableModernIaFrostedPivotBar",
-                @"mainAppCoreClientEnableModernIaFrostedBottomBar",
-                @"mainAppCoreClientEnableModernIaTopAndBottomBarIconRefresh",
-                @"mainAppCoreClientEnableModernIaBottomBarHeightChange",
-                @"mainAppCoreClientEnableModernIaFrostedPivotBarClipped",
-                @"mainAppCoreClientEnableModernIaFrostedPivotBarUpdatedBackdrop",
-                @"mainAppCoreClientEnableModernIaFrostedPivotBarInvalidateOnMarginChange",
-                @"mainAppCoreClientEnableModernIaOpacityPivotBar",
-                @"mainAppCoreClientEnableModernIaBottomBarFabFix",
-                @"mainAppCoreClientEnableModernIaBottomBarIncognitoModeFix",
-                @"mainAppCoreClientEnableModernIaFeedStretchBottom",
-                @"mainAppCoreClientEnableModernIaPostTransitionInsetFix",
-                @"mainAppCoreClientIosEnableModernIaFrostedBottomBarFixForSearch",
-                @"isFrostedPivotBarPermitted",
-                @"enableModernIaFrostedBottomBar",
-                @"enableModernIaBottomBarHeightChange",
-                @"enableModernIaTopAndBottomBarIconRefresh",
-                @"enableModernIaFrostedBottomBarFixForSearch",
-            ];
-            noNames = @[@"optOutOfFrostedPivotBar"];
-            done = [NSMutableSet set];
-        });
-        NSMutableDictionary<NSValue *, NSNumber *> *targets =
-            [NSMutableDictionary dictionary];
-        for (NSString *n in yesNames)
-            targets[[NSValue valueWithPointer:NSSelectorFromString(n)]] = @YES;
-        for (NSString *n in noNames)
-            targets[[NSValue valueWithPointer:NSSelectorFromString(n)]] = @NO;
-
-        unsigned int classCount = 0;
-        Class *classes = objc_copyClassList(&classCount);
-        if (!classes) return;
-        for (unsigned int i = 0; i < classCount; i++) {
-            Class c = classes[i];
-            unsigned int methodCount = 0;
-            Method *methods = class_copyMethodList(c, &methodCount);
-            if (!methods) continue;
-            for (unsigned int j = 0; j < methodCount; j++) {
-                SEL sel = method_getName(methods[j]);
-                NSNumber *want = targets[[NSValue valueWithPointer:sel]];
-                if (!want) continue;
-                NSString *key = [NSString stringWithFormat:@"%s/%s",
-                                 class_getName(c), sel_getName(sel)];
-                if ([done containsObject:key]) continue;
-                const char *types = method_getTypeEncoding(methods[j]);
-                if (!types || (types[0] != 'B' && types[0] != 'c') ||
-                    method_getNumberOfArguments(methods[j]) != 2) continue;
-                IMP imp = want.boolValue ? (IMP)ytpe_returnYES
-                                         : (IMP)ytpe_returnNO;
-                if (method_getImplementation(methods[j]) != imp) {
-                    method_setImplementation(methods[j], imp);
-                }
-                [done addObject:key];
-            }
-            free(methods);
+        UIView *v = [sender isKindOfClass:[UIView class]] ? sender : nil;
+        id vc = ytpe_pivotVC;
+        if (!vc) {
+            UIResponder *r = v;
+            while (r && ![NSStringFromClass([r class])
+                   isEqualToString:@"YTPivotBarViewController"])
+                r = r.nextResponder;
+            vc = r;
         }
-        free(classes);
+        SEL sel = NSSelectorFromString(@"didTapPivotBarWithIdentifier:fromViewController:");
+        if (vc && [vc respondsToSelector:sel]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(vc, sel, @"FEuploads", vc);
+            return;
+        }
+        id delegate = nil;
+        @try { delegate = [vc valueForKey:@"delegate"]; } @catch (__unused NSException *e) {}
+        if (delegate && [delegate respondsToSelector:sel]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, sel, @"FEuploads", vc);
+            return;
+        }
+        SEL sel2 = NSSelectorFromString(@"pivotBarViewController:didTapItemWithPivotIdentifier:");
+        if (delegate && [delegate respondsToSelector:sel2]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, sel2, vc, @"FEuploads");
+        }
+    } @catch (__unused NSException *e) {}
+}
+
+static void YTPEEnsureCreateButton(UIView *bar) {
+    @try {
+        if (!bar.window || bar.bounds.size.width < 200 ||
+            bar.bounds.size.height < 36 || bar.bounds.size.height > 140) return;
+        Class itemCls = NSClassFromString(@"YTPivotBarItemView");
+        NSInteger items = 0;
+        for (UIView *sub in bar.subviews) {
+            if (itemCls && [sub isKindOfClass:itemCls] && !sub.hidden) items++;
+        }
+        UIButton *btn = objc_getAssociatedObject(bar, kYTPECreateButtonKey);
+        if (items >= 5) { btn.hidden = YES; return; }
+        if (!btn) {
+            btn = [UIButton buttonWithType:UIButtonTypeCustom];
+            btn.accessibilityLabel = @"作成";
+            UIImage *img = [UIImage systemImageNamed:@"plus.circle.fill"];
+            [btn setImage:img forState:UIControlStateNormal];
+            btn.tintColor = [UIColor labelColor];
+            btn.imageView.contentMode = UIViewContentModeScaleAspectFit;
+            [btn addTarget:[YTPECreateTapTarget shared]
+                    action:@selector(tapped:)
+          forControlEvents:UIControlEventTouchUpInside];
+            objc_setAssociatedObject(bar, kYTPECreateButtonKey, btn,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [bar addSubview:btn];
+        }
+        CGFloat size = 44.0;
+        btn.frame = CGRectMake((bar.bounds.size.width - size) / 2.0,
+                               (bar.bounds.size.height - size) / 2.0 - 4.0,
+                               size, size);
+        btn.hidden = NO;
+        [bar bringSubviewToFront:btn];
+    } @catch (__unused NSException *e) {}
+}
+
+
+@interface YTPECreateTapTarget : NSObject
++ (instancetype)shared;
+- (void)tapped:(id)sender;
+@end
+@implementation YTPECreateTapTarget
++ (instancetype)shared {
+    static YTPECreateTapTarget *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [YTPECreateTapTarget new]; });
+    return s;
+}
+- (void)tapped:(id)sender { ytpe_createButtonTapped(sender); }
+@end
+
+static void (*orig_pivotLayout1)(id, SEL) = NULL;
+static void (*orig_pivotLayout2)(id, SEL) = NULL;
+static void (*orig_pivotLayout3)(id, SEL) = NULL;
+static void ytpe_pivotLayout1(id self, SEL _cmd) {
+    if (orig_pivotLayout1) orig_pivotLayout1(self, _cmd);
+    YTPEEnsureCreateButton(self);
+}
+static void ytpe_pivotLayout2(id self, SEL _cmd) {
+    if (orig_pivotLayout2) orig_pivotLayout2(self, _cmd);
+    YTPEEnsureCreateButton(self);
+}
+static void ytpe_pivotLayout3(id self, SEL _cmd) {
+    if (orig_pivotLayout3) orig_pivotLayout3(self, _cmd);
+    YTPEEnsureCreateButton(self);
+}
+static void (*orig_pivotVCViewDidLayout)(id, SEL) = NULL;
+static void ytpe_pivotVCViewDidLayout(id self, SEL _cmd) {
+    ytpe_pivotVC = self;
+    if (orig_pivotVCViewDidLayout) orig_pivotVCViewDidLayout(self, _cmd);
+}
+static void YTPEInstallCreateButton(void) {
+    @try {
+        Class cls;
+        if ((cls = NSClassFromString(@"YTPivotBarViewController"))) {
+            orig_pivotVCViewDidLayout = (void *)YTPESwizzle(cls,
+                @selector(viewDidLayoutSubviews),
+                (IMP)ytpe_pivotVCViewDidLayout, NO);
+        }
+        if ((cls = NSClassFromString(@"YTFloatingPivotBarView"))) {
+            orig_pivotLayout1 = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
+                (IMP)ytpe_pivotLayout1, NO);
+        }
+        if ((cls = NSClassFromString(@"FloatingPivotBarView"))) {
+            orig_pivotLayout2 = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
+                (IMP)ytpe_pivotLayout2, NO);
+        }
+        if ((cls = NSClassFromString(@"YTPivotBarView"))) {
+            orig_pivotLayout3 = (void *)YTPESwizzle(cls, @selector(layoutSubviews),
+                (IMP)ytpe_pivotLayout3, NO);
+        }
     } @catch (__unused NSException *e) {}
 }
 
@@ -1453,17 +1495,7 @@ static void YTPEInit(void) {
         YTPEApplyDefaults();
         YTPEInstallCompatShims();
         YTPEInstallSpeedGestureFix();
-        YTPEInstallOfficialNewBottomUI();
-        // Re-assert after launch: another tweak may hook the same
-        // getters after our constructor runs.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            YTPEInstallOfficialNewBottomUI();
-        });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            YTPEInstallOfficialNewBottomUI();
-        });
+        YTPEInstallCreateButton();
 
         Method m1 = class_getInstanceMethod([NSBundle class],
             @selector(localizedStringForKey:value:table:));
