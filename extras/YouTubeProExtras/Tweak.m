@@ -233,7 +233,13 @@ static void YTPEApplyDefaults(void) {
         // 1.5.1: no UI tweaks. Neutralize UI-altering YTLite keys on
         // every launch (also after plist import) so the official
         // 21.50.4 UI stays exactly as stock.
-        [defaults removeObjectForKey:@"activeTabs"];
+        // 1.5.2: do NOT delete activeTabs. YTLite reads it while
+        // building the pivot bar on the next launch and a missing
+        // value can crash at open (1.5.1). Pin the official
+        // 21.50.4 four-tab set instead (valid array, stock UI).
+        [defaults setObject:@[@"FEwhat_to_watch", @"FEshorts",
+                              @"FEsubscriptions", @"FElibrary"]
+                     forKey:@"activeTabs"];
         [defaults setInteger:0 forKey:@"logoIndex"];
         [defaults setInteger:0 forKey:@"startupAnimation"];
         for (NSString *uiKey in @[@"hideAutoplay", @"hideMixPlaylists",
