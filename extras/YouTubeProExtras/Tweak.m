@@ -1367,41 +1367,81 @@ static void YTPEInstallSpeedGestureFix(void) {
 // official mock-liquid-glass bar is used in every state. Our own
 // glass decoration (1.4.6) is removed.
 static BOOL ytpe_returnYES(id self, SEL _cmd) { return YES; }
+static BOOL ytpe_returnNO(id self, SEL _cmd) { return NO; }
+
+// 1.4.9: 1.4.8 forced only 2 selectors on a guessed class list and
+// the bottom UI stayed old (wrong class and/or insufficient flags;
+// YTLite itself references isFrostedPivotBarPermitted, so it may be
+// hooking it back to NO). Now scan every loaded class, find the
+// classes that actually define the frosted/modernIa pivot-bar BOOL
+// getters, verify each is a no-arg BOOL getter, and force YES
+// (optOutOfFrostedPivotBar -> NO). Re-run shortly after launch in
+// case another tweak installs its hook after our constructor.
 static void YTPEInstallOfficialNewBottomUI(void) {
     @try {
-        NSArray<NSString *> *classes = @[
-            @"YTColdConfig", @"YTHotConfig", @"YTGlobalConfig",
-            @"YTColdConfigMainAppCoreClientImpl",
-            @"YTHotConfigMainAppCoreClientImpl",
-            @"YTColdConfigMainAppCoreClient",
-            @"YTHotConfigMainAppCoreClient",
-            @"YTColdConfigIosClientGlobalConfigImpl",
-            @"YTHotConfigIosClientGlobalConfigImpl",
-            @"YTAppConfig",
-        ];
-        // 1.4.8: minimal forcing. 1.4.7 forced 14 flags (top bar,
-        // height, opacity, icon refresh...) whose inconsistent
-        // combination may crash the official UI at launch. Only the
-        // pivot-bar gate itself is forced now.
-        NSArray<NSString *> *selectors = @[
-            @"mainAppCoreClientEnableModernIaFrostedPivotBar",
-            @"isFrostedPivotBarPermitted",
-        ];
-        for (NSString *name in classes) {
-            Class c = NSClassFromString(name);
-            if (!c) continue;
-            for (NSString *selName in selectors) {
-                SEL sel = NSSelectorFromString(selName);
-                Method m = class_getInstanceMethod(c, sel);
-                if (!m) continue;
-                // Only override verified no-arg BOOL getters.
-                const char *types = method_getTypeEncoding(m);
-                if (types && (types[0] == 'B' || types[0] == 'c') &&
-                    method_getNumberOfArguments(m) == 2) {
-                    YTPESwizzle(c, sel, (IMP)ytpe_returnYES, NO);
+        static NSArray<NSString *> *yesNames = nil;
+        static NSArray<NSString *> *noNames = nil;
+        static NSMutableSet<NSString *> *done = nil;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            yesNames = @[
+                @"mainAppCoreClientEnableModernIaFrostedPivotBar",
+                @"mainAppCoreClientEnableModernIaFrostedBottomBar",
+                @"mainAppCoreClientEnableModernIaTopAndBottomBarIconRefresh",
+                @"mainAppCoreClientEnableModernIaBottomBarHeightChange",
+                @"mainAppCoreClientEnableModernIaFrostedPivotBarClipped",
+                @"mainAppCoreClientEnableModernIaFrostedPivotBarUpdatedBackdrop",
+                @"mainAppCoreClientEnableModernIaFrostedPivotBarInvalidateOnMarginChange",
+                @"mainAppCoreClientEnableModernIaOpacityPivotBar",
+                @"mainAppCoreClientEnableModernIaBottomBarFabFix",
+                @"mainAppCoreClientEnableModernIaBottomBarIncognitoModeFix",
+                @"mainAppCoreClientEnableModernIaFeedStretchBottom",
+                @"mainAppCoreClientEnableModernIaPostTransitionInsetFix",
+                @"mainAppCoreClientIosEnableModernIaFrostedBottomBarFixForSearch",
+                @"isFrostedPivotBarPermitted",
+                @"enableModernIaFrostedBottomBar",
+                @"enableModernIaBottomBarHeightChange",
+                @"enableModernIaTopAndBottomBarIconRefresh",
+                @"enableModernIaFrostedBottomBarFixForSearch",
+            ];
+            noNames = @[@"optOutOfFrostedPivotBar"];
+            done = [NSMutableSet set];
+        });
+        NSMutableDictionary<NSValue *, NSNumber *> *targets =
+            [NSMutableDictionary dictionary];
+        for (NSString *n in yesNames)
+            targets[[NSValue valueWithPointer:NSSelectorFromString(n)]] = @YES;
+        for (NSString *n in noNames)
+            targets[[NSValue valueWithPointer:NSSelectorFromString(n)]] = @NO;
+
+        unsigned int classCount = 0;
+        Class *classes = objc_copyClassList(&classCount);
+        if (!classes) return;
+        for (unsigned int i = 0; i < classCount; i++) {
+            Class c = classes[i];
+            unsigned int methodCount = 0;
+            Method *methods = class_copyMethodList(c, &methodCount);
+            if (!methods) continue;
+            for (unsigned int j = 0; j < methodCount; j++) {
+                SEL sel = method_getName(methods[j]);
+                NSNumber *want = targets[[NSValue valueWithPointer:sel]];
+                if (!want) continue;
+                NSString *key = [NSString stringWithFormat:@"%s/%s",
+                                 class_getName(c), sel_getName(sel)];
+                if ([done containsObject:key]) continue;
+                const char *types = method_getTypeEncoding(methods[j]);
+                if (!types || (types[0] != 'B' && types[0] != 'c') ||
+                    method_getNumberOfArguments(methods[j]) != 2) continue;
+                IMP imp = want.boolValue ? (IMP)ytpe_returnYES
+                                         : (IMP)ytpe_returnNO;
+                if (method_getImplementation(methods[j]) != imp) {
+                    method_setImplementation(methods[j], imp);
                 }
+                [done addObject:key];
             }
+            free(methods);
         }
+        free(classes);
     } @catch (__unused NSException *e) {}
 }
 
@@ -1414,6 +1454,16 @@ static void YTPEInit(void) {
         YTPEInstallCompatShims();
         YTPEInstallSpeedGestureFix();
         YTPEInstallOfficialNewBottomUI();
+        // Re-assert after launch: another tweak may hook the same
+        // getters after our constructor runs.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            YTPEInstallOfficialNewBottomUI();
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            YTPEInstallOfficialNewBottomUI();
+        });
 
         Method m1 = class_getInstanceMethod([NSBundle class],
             @selector(localizedStringForKey:value:table:));
