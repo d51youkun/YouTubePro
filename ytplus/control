@@ -1,0 +1,9 @@
+Package: com.dvntm.ytlite
+Name: YouTubePro
+Depends: mobilesubstrate
+Version: 1.6.4
+Architecture: iphoneos-arm
+Description: YouTubePro
+Maintainer: 夏村洋平
+Author: 夏村洋平
+Section: Tweaks
