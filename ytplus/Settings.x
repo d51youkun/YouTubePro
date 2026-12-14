@@ -1,4 +1,5 @@
 #import "YTLite.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface YTSettingsSectionItemManager (YTLite)
 - (void)updateYTLiteSectionWithEntry:(id)entry;
@@ -578,7 +579,7 @@ static NSString *GetCacheSize() {
         accessibilityIdentifier:@"YTLiteSectionItem"
         detailTextBlock:nil
         selectBlock:^BOOL (YTSettingsCell *cell, NSUInteger arg1) {
-            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.plist", @"public.data"] inMode:UIDocumentPickerModeImport];
+            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[[UTType typeWithIdentifier:@"public.plist"], UTTypeData] asCopy:YES];
             picker.delegate = [YTPPlistImporter shared];
             UIViewController *top = [%c(YTUIUtils) topViewControllerForPresenting];
             [top presentViewController:picker animated:YES completion:nil];
