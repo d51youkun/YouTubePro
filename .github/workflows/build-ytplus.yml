@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install theos
         run: |
+          brew install ldid
           git clone --depth 1 https://github.com/PoomSmart/YouTubeHeader.git ../YouTubeHeader
           git clone --depth 1 --branch v3.24.4 https://github.com/protocolbuffers/protobuf.git ../protobuf
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
