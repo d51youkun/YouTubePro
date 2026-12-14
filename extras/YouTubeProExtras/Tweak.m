@@ -233,13 +233,7 @@ static void YTPEApplyDefaults(void) {
         // 1.5.1: no UI tweaks. Neutralize UI-altering YTLite keys on
         // every launch (also after plist import) so the official
         // 21.50.4 UI stays exactly as stock.
-        // 1.5.4: pin the official logged-in five-tab set including
-        // create (FEuploads). The 1.5.2 four-tab pin was what kept
-        // the bar in the old 4-tab (logged-out) form on device.
-        [defaults setObject:@[@"FEwhat_to_watch", @"FEshorts",
-                              @"FEuploads", @"FEsubscriptions",
-                              @"FElibrary"]
-                     forKey:@"activeTabs"];
+        // 1.5.5 extras-only: do NOT touch activeTabs / pivot bar.
         [defaults setInteger:0 forKey:@"logoIndex"];
         [defaults setInteger:0 forKey:@"startupAnimation"];
         for (NSString *uiKey in @[@"hideAutoplay", @"hideMixPlaylists",
@@ -1283,10 +1277,6 @@ static void ytpe_defaultsSetObject(id self, SEL _cmd, id value, id key) {
         @try {
             if ([key isKindOfClass:[NSString class]] &&
                 [key isEqualToString:@"speedIndex"]) value = @1;
-            if ([key isKindOfClass:[NSString class]] &&
-                [key isEqualToString:@"activeTabs"])
-                value = @[@"FEwhat_to_watch", @"FEshorts", @"FEuploads",
-                          @"FEsubscriptions", @"FElibrary"];
         } @catch (__unused NSException *e) {}
         inGuard = NO;
     }
@@ -1575,10 +1565,6 @@ static void YTPEAlert(UIView *view, NSString *title, NSString *msg) {
             }
         }
         // Re-assert invariants the imported plist must not break.
-        [d setInteger:1 forKey:@"speedIndex"];
-        [d setObject:@[@"FEwhat_to_watch", @"FEshorts", @"FEuploads",
-                       @"FEsubscriptions", @"FElibrary"]
-              forKey:@"activeTabs"];
         [d synchronize];
         YTPEAlert(controller.view, @"設定を読み込み",
             [NSString stringWithFormat:
@@ -1750,9 +1736,9 @@ static void YTPEInit(void) {
     @autoreleasepool {
         YTPEApplyDefaults();
         YTPEInstallCompatShims();
-        YTPEInstallSpeedGestureFix();
+        // 1.5.5: no YTLite -> official hold-to-2x untouched.
         YTPEInstallFrostedOff();
-        YTPEInstallOwn2x();
+        // 1.5.5: own-2x intercept not installed (official works).
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             YTPEInstallFrostedOff();
