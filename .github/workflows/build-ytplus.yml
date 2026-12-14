@@ -14,6 +14,7 @@ jobs:
       - name: Install theos
         run: |
           git clone --depth 1 https://github.com/PoomSmart/YouTubeHeader.git ../YouTubeHeader
+          git clone --depth 1 https://github.com/protocolbuffers/protobuf.git ../protobuf
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
       - name: Build
