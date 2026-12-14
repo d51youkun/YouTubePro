@@ -1,0 +1,33 @@
+name: Build YTPlus
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: ytplus
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enter ytplus
+        run: cd ytplus
+      - name: Install theos
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          export THEOS="$HOME/theos"
+          make package FINALPACKAGE=1 >build.log 2>&1; RC=$?; cat build.log; exit $RC
+      - name: Upload
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view build --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create build --repo "${{ github.repository }}" --prerelease --title build --notes build
+          gh release upload build build.log --clobber --repo "${{ github.repository }}" || true
+          find .theos packages -name '*.deb' -exec gh release upload build {} --clobber --repo "${{ github.repository }}" \; || true
+          find .theos -name 'YTLite.dylib' -exec cp {} YTLite.dylib \; || true
+          if [ -f YTLite.dylib ]; then otool -L YTLite.dylib; gh release upload build YTLite.dylib --clobber --repo "${{ github.repository }}"; fi
