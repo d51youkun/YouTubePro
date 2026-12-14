@@ -11,8 +11,6 @@ jobs:
         working-directory: ytplus
     steps:
       - uses: actions/checkout@v4
-      - name: Enter ytplus
-        run: cd ytplus
       - name: Install theos
         run: |
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
