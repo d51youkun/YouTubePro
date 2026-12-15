@@ -44,6 +44,7 @@ jobs:
             --exclude='.upstream-sync-sha' \
             --exclude='extras/' \
             --exclude='patches/' \
+            --exclude='ytplus/' \
             /tmp/upstream/ ./
           if [ -d /tmp/upstream/.github/workflows ]; then
             mkdir -p .upstream-workflows
@@ -156,6 +157,10 @@ jobs:
           for dirpath, dirnames, filenames in os.walk(ROOT):
               if ".git" in dirnames:
                   dirnames.remove(".git")
+              if os.path.relpath(dirpath, ROOT) == ".":
+                  for own in ("extras", "patches", "ytplus"):
+                      if own in dirnames:
+                          dirnames.remove(own)
               # never scrub the real workflows dir (sync token cannot push it);
               # .upstream-workflows copies are scrubbed and applied separately
               rel_dir = os.path.relpath(dirpath, ROOT)
