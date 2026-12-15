@@ -106,7 +106,7 @@ on:
       enable_extras:
         type: boolean
         required: false
-        default: true
+        default: false
 
       tweak_version:
         type: string
