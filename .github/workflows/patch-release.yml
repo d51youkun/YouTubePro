@@ -5,9 +5,10 @@ name: Patch YouTubePro release
 # everything else byte-identical), and put the result in a new release.
 # No decrypted IPA URL needed: the base is this repo's own release.
 # Also runs automatically whenever a release is published: the patched
-# result lands as a draft with the next patch version. Releases created
-# by this workflow carry a ytpro-patched marker in their notes and are
-# skipped, so publishing a patched draft never re-triggers the patch.
+# result is published as a proper release with the next patch version.
+# Releases created by this workflow carry a ytpro-patched marker in
+# their notes and are skipped, so a patched release never re-triggers
+# the patch (no loop).
 
 on:
   release:
@@ -30,7 +31,7 @@ on:
         description: "Publish the new release (off = draft)"
         type: boolean
         required: true
-        default: false
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -53,7 +54,7 @@ jobs:
     env:
       SOURCE_TAG_INPUT: ${{ inputs.source_tag || github.event.release.tag_name }}
       MOD_VERSION_INPUT: ${{ inputs.mod_version }}
-      PUBLISH: ${{ inputs.publish }}
+      PUBLISH: ${{ github.event_name == 'release' || inputs.publish }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
