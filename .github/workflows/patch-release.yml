@@ -4,8 +4,14 @@ name: Patch YouTubePro release
 # patch to it (freshly built YouTubeProDL + mod version + plist keys,
 # everything else byte-identical), and put the result in a new release.
 # No decrypted IPA URL needed: the base is this repo's own release.
+# Also runs automatically whenever a release is published: the patched
+# result lands as a draft with the next patch version. Releases created
+# by this workflow carry a ytpro-patched marker in their notes and are
+# skipped, so publishing a patched draft never re-triggers the patch.
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       source_tag:
@@ -36,9 +42,16 @@ permissions:
 jobs:
   patch:
     name: Patch release IPA
+    # Manual runs always go. Automatic runs only for versioned releases
+    # (vX.Y.Z) that this workflow did not already patch (marker check),
+    # which also excludes dlmanager-build / extras-build style releases.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.release.tag_name, 'v') &&
+       !contains(github.event.release.body || '', 'ytpro-patched'))
     runs-on: macos-latest
     env:
-      SOURCE_TAG_INPUT: ${{ inputs.source_tag }}
+      SOURCE_TAG_INPUT: ${{ inputs.source_tag || github.event.release.tag_name }}
       MOD_VERSION_INPUT: ${{ inputs.mod_version }}
       PUBLISH: ${{ inputs.publish }}
       GH_TOKEN: ${{ github.token }}
