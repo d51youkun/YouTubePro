@@ -509,7 +509,25 @@ static BOOL activateItem(UIView *item) {
     self.layer.shadowOpacity = 0.18;
     self.layer.shadowRadius = 18;
     self.layer.shadowOffset = CGSizeMake(0, 6);
-    UIBlurEffect *effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    // Real Liquid Glass on iOS 26+ (UIGlassEffect), blur fallback below.
+    UIVisualEffect *effect = nil;
+    @try {
+        Class glassCls = NSClassFromString(@"UIGlassEffect");
+        if (glassCls) {
+            id glass = nil;
+            if ([glassCls instancesRespondToSelector:@selector(initWithStyle:)]) {
+                glass = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
+                    [glassCls alloc], @selector(initWithStyle:), 0); // regular
+            } else {
+                glass = [[glassCls alloc] init];
+            }
+            if ([glass respondsToSelector:@selector(setIsInteractive:)])
+                [glass setValue:@YES forKey:@"isInteractive"];
+            effect = glass;
+        }
+    } @catch (NSException *e) { effect = nil; }
+    if (!effect)
+        effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
     self.blur = [[UIVisualEffectView alloc] initWithEffect:effect];
     self.blur.clipsToBounds = YES;
     self.blur.layer.borderWidth = 0.5;
@@ -519,11 +537,10 @@ static BOOL activateItem(UIView *item) {
     self.capsule.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.10];
     [self.blur.contentView addSubview:self.capsule];
     NSArray *symbols = @[@"house.fill", @"play.rectangle.fill",
-                         @"rectangle.stack.fill", @"person.crop.circle.fill",
-                         @"arrow.down.circle"];
-    NSArray *labels = @[@"ホーム", @"ショート", @"登録チャンネル", @"マイページ", @"保存"];
+                         @"rectangle.stack.fill", @"person.crop.circle.fill"];
+    NSArray *labels = @[@"ホーム", @"ショート", @"登録チャンネル", @"マイページ"];
     self.buttons = [NSMutableArray array];
-    for (NSInteger i = 0; i < 5; i++) {
+    for (NSInteger i = 0; i < 4; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.tag = 100 + i;
         UIImage *img = [UIImage systemImageNamed:symbols[i]];
@@ -575,7 +592,6 @@ static BOOL activateItem(UIView *item) {
 }
 - (void)tap:(UIButton *)sender {
     NSInteger i = sender.tag - 100;
-    if (i == 4) { showDownloadManager(); return; }
     self.selectedTab = i;
     [self refreshColors];
     [self setNeedsLayout];
