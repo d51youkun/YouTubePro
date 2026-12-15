@@ -457,7 +457,7 @@ static UIView *itemForTab(NSArray *items, NSInteger tab) {
         if (bid && [bid isEqualToString:ids[tab]]) return item;
     }
     // order fallback: 5 items = home/shorts/create/subs/library
-    if (items.count >= 5) return items[@[@0, @1, @3, @4][tab].integerValue];
+    if (items.count >= 5) return items[[@[@0, @1, @3, @4][tab] integerValue]];
     if (items.count == 4) return items[tab];
     if (tab < (NSInteger)items.count) return items[tab];
     return nil;
