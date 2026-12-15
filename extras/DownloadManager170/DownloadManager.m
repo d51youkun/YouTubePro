@@ -606,7 +606,7 @@ static void installGateHooks(void) {
     static BOOL done = NO; if (done) return;
     int count = objc_getClassList(NULL, 0);
     if (count <= 0) return;
-    Class *classes = malloc(sizeof(Class) * count);
+    (Class *)malloc(sizeof(Class) * count);
     objc_getClassList(classes, count);
     SEL verify = NSSelectorFromString(@"verifyAccessWithCompletion:");
     for (int i = 0; i < count; i++) {
