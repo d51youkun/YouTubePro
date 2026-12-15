@@ -696,10 +696,75 @@ static void installGateHooks(void) {
     }
     done = YES;
 }
+
+// ---- latest UI: frosted floating pill / native Liquid Glass tab bar ----
+// 1.7.0 showed the old full-width bar. Force every gate that decides it:
+// YTLite's isNativeTabBarEnabled (native iOS 26 tab bar = floating glass
+// pill), YouTube's isFrostedPivotBarPermitted + ModernIa/frosted config
+// getters, and the matching YTPlus defaults keys.
+static BOOL ytp_yesUI(id self, SEL _cmd) { return YES; }
+static BOOL ytp_noUI(id self, SEL _cmd) { return NO; }
+static BOOL (*orig_boolForKey)(NSUserDefaults *, SEL, NSString *);
+static BOOL ytp_boolForKey(NSUserDefaults *self, SEL _cmd, NSString *key) {
+    NSString *k = key.lowercaseString;
+    if ([k containsString:@"optout"] && [k containsString:@"frosted"]) return NO;
+    if ([k containsString:@"liquidglass"] || [k containsString:@"nativetabbar"] ||
+        [k containsString:@"frostedpivot"] || [k containsString:@"modernia"])
+        return YES;
+    return orig_boolForKey(self, _cmd, key);
+}
+static void seedLatestUIDefaults(void) {
+    @try {
+        NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:@"com.dvntm.ytlite"];
+        for (NSString *k in @[@"nativeTabBar", @"liquidGlass", @"translucentBar",
+                              @"enableLiquidGlass", @"useNativeTabBar",
+                              @"isNativeTabBarEnabled", @"frostedPivotBar"])
+            [d setBool:YES forKey:k];
+        NSArray *tabs = [d arrayForKey:@"activeTabs"];
+        if (!tabs.count || ![tabs containsObject:@"FEytp_downloads"]) {
+            [d setObject:@[@"FEwhat_to_watch", @"FEshorts", @"FEsubscriptions",
+                           @"FEytp_downloads", @"FElibrary"] forKey:@"activeTabs"];
+        }
+        [d synchronize];
+    } @catch (NSException *e) {}
+}
+static void installLatestUIHooks(void) {
+    static BOOL done = NO; if (done) return; done = YES;
+    seedLatestUIDefaults();
+    swizzle(NSUserDefaults.class, @selector(boolForKey:),
+        (IMP)ytp_boolForKey, (void **)&orig_boolForKey);
+    int count = objc_getClassList(NULL, 0);
+    if (count <= 0) return;
+    Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * count);
+    objc_getClassList(classes, count);
+    for (int i = 0; i < count; i++) {
+        for (int meta = 0; meta < 2; meta++) {
+            Class cls = meta ? object_getClass(classes[i]) : classes[i];
+            unsigned int mc = 0;
+            Method *methods = class_copyMethodList(cls, &mc);
+            for (unsigned int j = 0; j < mc; j++) {
+                SEL sel = method_getName(methods[j]);
+                NSString *name = NSStringFromSelector(sel);
+                const char *types = method_getTypeEncoding(methods[j]);
+                if (!types || types[0] != 'B') continue;
+                BOOL isGate = [name isEqualToString:@"isFrostedPivotBarPermitted"] ||
+                              [name isEqualToString:@"isNativeTabBarEnabled"] ||
+                              [name containsString:@"FrostedPivotBar"] ||
+                              [name containsString:@"ModernIa"];
+                if (!isGate) continue;
+                BOOL optOut = [name.lowercaseString containsString:@"optout"];
+                method_setImplementation(methods[j], optOut ? (IMP)ytp_noUI : (IMP)ytp_yesUI);
+            }
+            free(methods);
+        }
+    }
+    free(classes);
+}
+
 __attribute__((constructor)) static void ytp_init(void) {
     installOpenURLFix();
     installHooks();
-    installSettingsUIHooks(); installGateHooks();
+    installSettingsUIHooks(); installGateHooks(); installLatestUIHooks();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{ installOpenURLFix(); installHooks(); installSettingsUIHooks(); installGateHooks(); installSettingsHooks(); });
+        dispatch_get_main_queue(), ^{ installOpenURLFix(); installHooks(); installSettingsUIHooks(); installGateHooks(); installSettingsHooks(); seedLatestUIDefaults(); });
 }
