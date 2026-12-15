@@ -407,13 +407,13 @@ static void ytp_viewDidDisappear(id self, SEL _cmd, BOOL animated) {
     if (orig_viewDidDisappear) orig_viewDidDisappear(self, _cmd, animated);
     [gOverlayTimer invalidate]; gOverlayTimer = nil;
 }
-// LINE-style version declaration: plist = 1.7.0, process = 21.50.4
+// LINE-style version declaration: plist = 1.7.0, process = 21.47.6
 static id (*orig_objectForInfoDictionaryKey)(NSBundle *, SEL, NSString *);
 static id ytp_objectForInfoDictionaryKey(NSBundle *self, SEL _cmd, NSString *key) {
     if (self == NSBundle.mainBundle &&
         ([key isEqualToString:@"CFBundleShortVersionString"] ||
          [key isEqualToString:@"CFBundleVersion"]))
-        return @"21.50.4";
+        return @"21.47.6";
     return orig_objectForInfoDictionaryKey(self, _cmd, key);
 }
 static NSDictionary *(*orig_infoDictionary)(NSBundle *, SEL);
@@ -421,8 +421,8 @@ static NSDictionary *ytp_infoDictionary(NSBundle *self, SEL _cmd) {
     NSDictionary *info = orig_infoDictionary(self, _cmd);
     if (self == NSBundle.mainBundle && info) {
         NSMutableDictionary *copy = [info mutableCopy];
-        copy[@"CFBundleShortVersionString"] = @"21.50.4";
-        copy[@"CFBundleVersion"] = @"21.50.4";
+        copy[@"CFBundleShortVersionString"] = @"21.47.6";
+        copy[@"CFBundleVersion"] = @"21.47.6";
         return copy;
     }
     return info;
@@ -597,10 +597,55 @@ static void installSettingsUIHooks(void) {
         (IMP)ytp_vcViewDidAppear, (void **)&orig_vcViewDidAppear);
     installSettingsHooks();
 }
+// ---- subscription gate removal (official 6.0.1 Account required) ----
+static void ytp_verifyAccess(id self, SEL _cmd, void (^completion)(BOOL)) {
+    if (completion) completion(YES);
+}
+static BOOL ytp_yes(id self, SEL _cmd) { return YES; }
+static void installGateHooks(void) {
+    static BOOL done = NO; if (done) return;
+    int count = objc_getClassList(NULL, 0);
+    if (count <= 0) return;
+    Class *classes = malloc(sizeof(Class) * count);
+    objc_getClassList(classes, count);
+    SEL verify = NSSelectorFromString(@"verifyAccessWithCompletion:");
+    for (int i = 0; i < count; i++) {
+        Class cls = classes[i];
+        NSString *name = NSStringFromClass(cls);
+        if (![name hasPrefix:@"DVN"] && ![name hasPrefix:@"YTP"]) continue;
+        Method m = class_getInstanceMethod(cls, verify);
+        if (m && method_getImplementation(m) != (IMP)ytp_verifyAccess)
+            method_setImplementation(m, (IMP)ytp_verifyAccess);
+        Method cm = class_getClassMethod(cls, verify);
+        if (cm && method_getImplementation(cm) != (IMP)ytp_verifyAccess)
+            method_setImplementation(cm, (IMP)ytp_verifyAccess);
+    }
+    free(classes);
+    Class ctx = NSClassFromString(@"DVNPatreonContext");
+    if (ctx) {
+        unsigned int mc = 0;
+        Method *methods = class_copyMethodList(ctx, &mc);
+        for (unsigned int i = 0; i < mc; i++) {
+            const char *types = method_getTypeEncoding(methods[i]);
+            if (types && types[0] == 'B')
+                method_setImplementation(methods[i], (IMP)ytp_yes);
+        }
+        free(methods);
+        Class meta = object_getClass(ctx);
+        methods = class_copyMethodList(meta, &mc);
+        for (unsigned int i = 0; i < mc; i++) {
+            const char *types = method_getTypeEncoding(methods[i]);
+            if (types && types[0] == 'B')
+                method_setImplementation(methods[i], (IMP)ytp_yes);
+        }
+        free(methods);
+    }
+    done = YES;
+}
 __attribute__((constructor)) static void ytp_init(void) {
     installOpenURLFix();
     installHooks();
-    installSettingsUIHooks();
+    installSettingsUIHooks(); installGateHooks();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{ installOpenURLFix(); installHooks(); installSettingsUIHooks(); installSettingsHooks(); });
+        dispatch_get_main_queue(), ^{ installOpenURLFix(); installHooks(); installSettingsUIHooks(); installGateHooks(); installSettingsHooks(); });
 }
