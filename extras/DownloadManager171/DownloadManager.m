@@ -709,7 +709,7 @@ static BOOL ytp_boolForKey(NSUserDefaults *self, SEL _cmd, NSString *key) {
     NSString *k = key.lowercaseString;
     if ([k containsString:@"optout"] && [k containsString:@"frosted"]) return NO;
     if ([k containsString:@"liquidglass"] || [k containsString:@"nativetabbar"] ||
-        [k containsString:@"frostedpivot"] || [k containsString:@"modernia"])
+        [k containsString:@"frostedpivot"] || [k containsString:@"modernia"] || [k containsString:@"cairo"])
         return YES;
     return orig_boolForKey(self, _cmd, key);
 }
@@ -720,11 +720,10 @@ static void seedLatestUIDefaults(void) {
                               @"enableLiquidGlass", @"useNativeTabBar",
                               @"isNativeTabBarEnabled", @"frostedPivotBar"])
             [d setBool:YES forKey:k];
-        NSArray *tabs = [d arrayForKey:@"activeTabs"];
-        if (!tabs.count || ![tabs containsObject:@"FEytp_downloads"]) {
-            [d setObject:@[@"FEwhat_to_watch", @"FEshorts", @"FEsubscriptions",
-                           @"FEytp_downloads", @"FElibrary"] forKey:@"activeTabs"];
-        }
+        // User-specified 4 tabs, no Downloads / create tab.
+        [d setObject:@[@"FEwhat_to_watch", @"FEshorts", @"FEsubscriptions",
+                       @"FElibrary"] forKey:@"activeTabs"];
+        [d setObject:@[@"FEuploads", @"FEytp_downloads"] forKey:@"inactiveTabs"];
         [d synchronize];
     } @catch (NSException *e) {}
 }
@@ -750,9 +749,10 @@ static void installLatestUIHooks(void) {
                 BOOL isGate = [name isEqualToString:@"isFrostedPivotBarPermitted"] ||
                               [name isEqualToString:@"isNativeTabBarEnabled"] ||
                               [name containsString:@"FrostedPivotBar"] ||
-                              [name containsString:@"ModernIa"];
+                              [name containsString:@"ModernIa"] || [name containsString:@"Cairo"];
                 if (!isGate) continue;
-                BOOL optOut = [name.lowercaseString containsString:@"optout"];
+                NSString *ln = name.lowercaseString;
+                BOOL optOut = [ln containsString:@"optout"] || [ln containsString:@"disable"] || [ln containsString:@"legacy"];
                 method_setImplementation(methods[j], optOut ? (IMP)ytp_noUI : (IMP)ytp_yesUI);
             }
             free(methods);
