@@ -1,4 +1,10 @@
-name: Create YouTube Plus or YouTubePro app
+name: Create YouTubePro app
+
+# YouTubePro build: decrypted YouTube IPA + YTPlus + extra tweaks +
+# own YouTubeProDL tweak, packaged as YouTubePro_<YT version>_<mod version>.ipa
+# App name is always "YouTube" and bundle ID is always com.google.ios.youtube.
+# Defaults match the current YouTubePro composition (all extra tweaks on,
+# except Gonerino / YTPlaybackFix which are not in the current build).
 
 on:
   workflow_dispatch:
@@ -7,44 +13,44 @@ on:
         description: "Integrate YouPiP"
         type: boolean
         required: true
-        default: false
+        default: true
 
       enable_ytuhd:
         description: "Integrate YTUHD"
         type: boolean
         required: true
-        default: false
+        default: true
 
       enable_yq:
         description: "Integrate YouQuality"
         type: boolean
         required: true
-        default: false
+        default: true
 
       enable_ryd:
         description: "Integrate Return YouTube Dislikes"
         type: boolean
         required: true
-        default: false
+        default: true
 
       enable_ytabc:
         description: "Integrate YTABConfig"
         type: boolean
         required: true
-        default: false
+        default: true
 
       enable_demc:
         description: "Integrate DontEatMyContent"
         type: boolean
         required: true
-        default: false
+        default: true
 
       enable_ytweaks:
         description: "Integrate YTweaks (YouTubePro)"
         type: boolean
         required: true
-        default: false
-        
+        default: true
+
       enable_gonerino:
         description: "Integrate Gonerino (YouTubePro)"
         type: boolean
@@ -52,76 +58,82 @@ on:
         default: false
 
       enable_youspeed:
-       description: "Integrate YouSpeed (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YouSpeed (YouTubePro)"
+        type: boolean
+        required: true
+        default: true
 
       enable_ytlcm:
-       description: "Integrate YTLowContrastMode (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YTLowContrastMode (YouTubePro)"
+        type: boolean
+        required: true
+        default: true
 
       enable_VolumeBoostYT:
-       description: "Integrate VolumeBoostYT (not compatible with iOS 15; YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate VolumeBoostYT (not compatible with iOS 15; YouTubePro)"
+        type: boolean
+        required: true
+        default: true
 
       enable_YouGetCaption:
-       description: "Integrate YouGetCaption (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YouGetCaption (YouTubePro)"
+        type: boolean
+        required: true
+        default: true
 
       enable_ytpf:
-       description: "Integrate YTPlaybackFix (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YTPlaybackFix (YouTubePro)"
+        type: boolean
+        required: true
+        default: false
 
       enable_ytpfBETA:
-       description: "Integrate my YTPlaybackFix but latest beta version, at your own risk... (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YTPlaybackFix latest beta, at your own risk... (YouTubePro)"
+        type: boolean
+        required: true
+        default: false
 
       enable_ycq:
-       description: "Integrate YouChooseQuality (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YouChooseQuality (YouTubePro)"
+        type: boolean
+        required: true
+        default: true
 
       enable_ys:
-       description: "Integrate YouShare (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YouShare (YouTubePro)"
+        type: boolean
+        required: true
+        default: true
 
       enable_youloop:
-       description: "Integrate YouLoop (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YouLoop (YouTubePro)"
+        type: boolean
+        required: true
+        default: true
 
       enable_youmute:
-       description: "Integrate YouMute (YouTubePro)"
-       type: boolean
-       required: true
-       default: false
+        description: "Integrate YouMute (YouTubePro)"
+        type: boolean
+        required: true
+        default: true
 
       enable_ytlocalqueue:
         description: "Integrate YTLocalQueue (YouTubePro)"
         type: boolean
         required: true
-        default: false
+        default: true
 
       enable_ytgifbar:
-        description: "NEW! Integrate YTGIFBar (YouTubePro)"
+        description: "Integrate YTGIFBar (YouTubePro)"
         type: boolean
         required: true
-        default: false
+        default: true
+
+      enable_dlmanager:
+        description: "Integrate YouTubeProDL (own download manager)"
+        type: boolean
+        required: true
+        default: true
 
       ipa_url:
         description: "URL to the decrypted IPA file"
@@ -135,23 +147,11 @@ on:
         required: true
         type: string
 
-      display_name:
-        description: "App Name (Optional)"
-        default: "YouTube"
+      mod_version:
+        description: "YouTubePro version (IPA internal version, e.g. 1.7.3)"
+        default: "1.7.3"
         required: true
         type: string
-
-      bundle_id:
-        description: "BundleID (Optional)"
-        default: "com.google.ios.youtube"
-        required: true
-        type: string
-
-      enable_extras:
-        description: "Integrate YouTubeProExtras (own tweak)"
-        type: boolean
-        required: true
-        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -182,9 +182,9 @@ jobs:
       enable_youmute: ${{ inputs.enable_youmute }}
       enable_ytlocalqueue: ${{ inputs.enable_ytlocalqueue }}
       enable_ytgifbar: ${{ inputs.enable_ytgifbar }}
-      enable_extras: ${{ inputs.enable_extras }}
+      # Old YouTubeProExtras is superseded by YouTubeProDL (built below).
+      enable_extras: false
       tweak_version: ${{ inputs.tweak_version }}
-
 
   package:
     name: Package IPA
@@ -192,13 +192,18 @@ jobs:
     needs: build-tweaks
     permissions:
       contents: write
+    env:
+      IPA_URL: ${{ inputs.ipa_url }}
+      TWEAK_VERSION: ${{ inputs.tweak_version }}
+      MOD_VERSION: ${{ inputs.mod_version }}
+      ENABLE_DLMANAGER: ${{ inputs.enable_dlmanager }}
 
     steps:
       - name: Checkout main branch
-        uses: actions/checkout@v6.0.2       
+        uses: actions/checkout@v6.0.2
         with:
-                    ref: main
-          
+          ref: main
+
       - name: Download built debs
         uses: actions/download-artifact@v8
         with:
@@ -208,42 +213,57 @@ jobs:
       - name: Hide sensitive inputs
         uses: levibostian/action-hide-sensitive-inputs@v1
         with:
-          exclude_inputs: bundle_id,display_name,enable_demc,enable_ryd,enable_ytabc,enable_youpip,enable_yq,enable_ytuhd,enable_ytweaks,enable_gonerino,enable_youspeed,enable_ytlcm,enable_VolumeBoostYT,enable_YouGetCaption,enable_ycq,enable_ys,enable_pdstm,enable_youloop,enable_youmute,enable_ytlocalqueue,info_note,tweak_version
-          
+          exclude_inputs: enable_demc,enable_ryd,enable_ytabc,enable_youpip,enable_yq,enable_ytuhd,enable_ytweaks,enable_gonerino,enable_youspeed,enable_ytlcm,enable_VolumeBoostYT,enable_YouGetCaption,enable_ycq,enable_ys,enable_youloop,enable_youmute,enable_ytlocalqueue,enable_ytgifbar,enable_dlmanager,tweak_version,mod_version
+
+      - name: Validate mod version
+        run: |
+          if ! echo "$MOD_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::mod_version must look like 1.7.3 (got: $MOD_VERSION)"
+            exit 1
+          fi
 
       - name: Download and validate IPA
         run: |
-          wget "${{ inputs.ipa_url }}" --no-verbose -O youtube.ipa
+          wget "$IPA_URL" --no-verbose -O youtube.ipa
           file_type=$(file --mime-type -b youtube.ipa)
           if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
             echo "::error::Validation failed: The downloaded file is not a valid IPA. Detected type: $file_type."
             exit 1
           fi
 
-      - name: Get YouTube Version 
+      - name: Get YouTube Version
         run: |
           unzip -q youtube.ipa -d ytextracted
-          echo "YT_VERSION=$(grep -A 1 '<key>CFBundleVersion</key>' ytextracted/Payload/YouTube.app/Info.plist | grep '<string>' | awk -F'[><]' '{print $3}')" >> $GITHUB_ENV
+          YT_VERSION=$(python3 - <<'PYEOF'
+          import glob, plistlib
+          paths = sorted(glob.glob("ytextracted/Payload/*.app/Info.plist"))
+          assert paths, "Payload/*.app/Info.plist not found"
+          with open(paths[0], "rb") as f:
+              info = plistlib.load(f)
+          print(info.get("CFBundleShortVersionString") or info["CFBundleVersion"])
+          PYEOF
+          )
+          echo "YouTube version: $YT_VERSION"
+          echo "YT_VERSION=$YT_VERSION" >> "$GITHUB_ENV"
+          echo "IPA_NAME=YouTubePro_${YT_VERSION}_${MOD_VERSION}.ipa" >> "$GITHUB_ENV"
 
-      - name: Determines the Release Title Prefix
+      # Own tweak: build the newest extras/DownloadManager*/DownloadManager.m
+      - name: Build YouTubeProDL
+        if: ${{ inputs.enable_dlmanager }}
         run: |
-          if [ "${{ inputs.enable_ytweaks }}" = "false" ] && \
-             [ "${{ inputs.enable_gonerino }}" = "false" ] && \
-             [ "${{ inputs.enable_youspeed }}" = "false" ] && \
-             [ "${{ inputs.enable_ytlcm }}" = "false" ] && \
-             [ "${{ inputs.enable_VolumeBoostYT }}" = "false" ] && \
-             [ "${{ inputs.enable_YouGetCaption }}" = "false" ] && \
-             [ "${{ inputs.enable_ytpf }}" = "false" ] && \
-             [ "${{ inputs.enable_ytpfBETA }}" = "false" ]
-             [ "${{ inputs.enable_ycq }}" = "false" ] && \
-             [ "${{ inputs.enable_ys }}" = "false" ] && \
-             [ "${{ inputs.enable_youloop }}" = "false" ] && \
-             [ "${{ inputs.enable_youmute }}" = "false" ] && \
-             [ "${{ inputs.enable_ytgifbar }}" = "false" ]; then
-            
-            echo "RELEASE_PREFIX=YTPlus" >> $GITHUB_ENV
-          else
-            echo "RELEASE_PREFIX=YouTubePro" >> $GITHUB_ENV
+          SRC_DIR=$(ls -d extras/DownloadManager[0-9]* | sort -V | tail -n 1)
+          echo "DL source: $SRC_DIR/DownloadManager.m"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 \
+            -fobjc-arc -O2 -dynamiclib \
+            -install_name @rpath/YouTubeProDL.dylib \
+            -framework UIKit -framework Foundation -framework Photos \
+            -framework AVFoundation -framework CoreMedia -framework CoreGraphics \
+            "$SRC_DIR/DownloadManager.m" -o YouTubeProDL.dylib
+          otool -L YouTubeProDL.dylib
+          if otool -L YouTubeProDL.dylib | grep -qiE 'CydiaSubstrate|ellekit'; then
+            echo "::error::YouTubeProDL must not depend on a substrate"
+            exit 1
           fi
 
       - name: Install cyan
@@ -251,32 +271,30 @@ jobs:
 
       - name: Inject tweaks into IPA
         run: |
-          tweaks="ytplus.deb OpenYoutubeSafariExtension.appex"
+          tweaks=()
           for f in *.deb; do
-            [ -f "$f" ] && tweaks="$tweaks $f"
+            [ -f "$f" ] && tweaks+=("$f")
           done
-          cyan -i youtube.ipa -o ${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa -uwef $tweaks -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }}
+          [ -d OpenYoutubeSafariExtension.appex ] && tweaks+=("OpenYoutubeSafariExtension.appex")
+          if [ "$ENABLE_DLMANAGER" = "true" ]; then
+            tweaks+=("YouTubeProDL.dylib")
+          fi
+          echo "Injecting: ${tweaks[*]}"
+          cyan -i youtube.ipa -o "$IPA_NAME" -uwef "${tweaks[@]}" \
+            -n "YouTube" -b com.google.ios.youtube
 
-      # YouTubeProExtras: photo auto-save needs NSPhotoLibraryAddUsageDescription,
-      # otherwise requesting AddOnly access TCC-crashes. Add it if missing.
-      # Mod version in plist (My Apps display, like LINE); extras declares
-      # the real base version in-process. Also photo usage description.
-      - name: Set mod version and photo usage description
-        if: ${{ inputs.enable_extras }}
-        env:
-          MOD_VERSION: "1.0.6"
-          BASE_VERSION: ${{ env.YT_VERSION }}
-          YTPLUS_VERSION: ${{ inputs.tweak_version }}
+      # IPA internal version = YouTubePro (mod) version so AppNext shows
+      # updates; the real base version is declared in-process via YTPE* keys.
+      # Photo usage description is required or AddOnly access TCC-crashes.
+      - name: Set mod version and usage descriptions
         run: |
-          ipa="${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa"
-          python3 - "$ipa" "$MOD_VERSION" <<'PYEOF'
+          python3 - "$IPA_NAME" <<'PYEOF'
           import os, plistlib, shutil, sys, zipfile
-          src, mod_version = sys.argv[1], sys.argv[2]
-          base_version = os.environ.get("BASE_VERSION", "")
-          ytplus_version = os.environ.get("YTPLUS_VERSION", "")
+          src = sys.argv[1]
+          mod_version = os.environ["MOD_VERSION"]
+          base_version = os.environ.get("YT_VERSION", "")
+          ytplus_version = os.environ.get("TWEAK_VERSION", "")
           dst = src + ".tmp"
-          KEY = "NSPhotoLibraryAddUsageDescription"
-          MSG = "This lets YouTubePro save downloaded videos to your photo library."
           zin = zipfile.ZipFile(src)
           targets = {}
           for n in zin.namelist():
@@ -285,13 +303,32 @@ jobs:
                   info["CFBundleShortVersionString"] = mod_version
                   info["CFBundleVersion"] = mod_version
                   if n.count("/") == 2:
-                      info[KEY] = MSG
+                      info["CFBundleDisplayName"] = "YouTube"
+                      info["CFBundleName"] = "YouTube"
+                      info["NSPhotoLibraryAddUsageDescription"] = \
+                          "This lets YouTubePro save downloaded videos to your photo library."
+                      info["UIFileSharingEnabled"] = True
+                      info["LSSupportsOpeningDocumentsInPlace"] = True
                       if base_version:
                           info["YTPEBaseVersion"] = base_version
                       if ytplus_version:
                           info["YTPEYTPlusVersion"] = ytplus_version
                       info["YTPEModVersion"] = mod_version
                   targets[n] = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+              elif "YTLite.bundle/" in n and n.endswith("Localizable.strings"):
+                  try:
+                      d = plistlib.loads(zin.read(n))
+                  except Exception:
+                      continue
+                  changed = False
+                  for k in list(d):
+                      if isinstance(d[k], str):
+                          v = d[k].replace("YouTube Plus", "YouTubePro").replace("YTPlus", "YouTubePro")
+                          if v != d[k]:
+                              d[k] = v
+                              changed = True
+                  if changed:
+                      targets[n] = plistlib.dumps(d, fmt=plistlib.FMT_BINARY)
           assert targets, "Info.plist not found"
           with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
               for item in zin.infolist():
@@ -305,59 +342,46 @@ jobs:
                       with zin.open(item) as f, zout.open(zi, "w") as out:
                           shutil.copyfileobj(f, out, 1024 * 1024)
           os.replace(dst, src)
-          print("set version", mod_version, "in", list(targets))
+          print("patched", list(targets))
           PYEOF
-  
-      - name: Prepare Releases Notes
-        run: |
-          sed "s/%yt_version%/${{ env.YT_VERSION }}/g; s/%ytlite_version%/${{ inputs.tweak_version }}/g; s/%release_prefix%/${{ env.RELEASE_PREFIX }}/g" \
-          .github/RELEASE_TEMPLATE/Release_Notes.md > release_notes_prepared.md
 
-      - name: Prepare Releases Notes For iOS 15
+      - name: Verify IPA
         run: |
-          if [ "${{ env.YT_VERSION }}" = "20.21.6" ]; then
-          
-          sed "s/%yt_version%/${{ env.YT_VERSION }}/g; s/%ytlite_version%/${{ inputs.tweak_version }}/g; s/%release_prefix%/${{ env.RELEASE_PREFIX }}/g" \
-          .github/RELEASE_TEMPLATE/Release_Notes_YT20.21.6.md > release_notes_prepared_ios_15.md
-          fi
+          python3 - "$IPA_NAME" <<'PYEOF'
+          import os, plistlib, sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1])
+          assert z.testzip() is None, "zip corrupt"
+          names = z.namelist()
+          assert len(names) == len(set(names)), "duplicate entries"
+          info = plistlib.loads(z.read("Payload/YouTube.app/Info.plist"))
+          assert info["CFBundleShortVersionString"] == os.environ["MOD_VERSION"], info
+          assert info["CFBundleIdentifier"] == "com.google.ios.youtube", info
+          if os.environ.get("ENABLE_DLMANAGER") == "true":
+              assert any(n.endswith("Frameworks/YouTubeProDL.dylib") for n in names), \
+                  "YouTubeProDL.dylib not injected"
+          print("OK", sys.argv[1], os.path.getsize(sys.argv[1]), "bytes,",
+                len(names), "entries, version", info["CFBundleShortVersionString"])
+          PYEOF
 
-      - name: Prepare Releases Notes For iOS 16
+      - name: Prepare release notes
         run: |
-          if [ "${{ env.YT_VERSION }}" = "21.33.6" ]; then
-          
-          sed "s/%yt_version%/${{ env.YT_VERSION }}/g; s/%ytlite_version%/${{ inputs.tweak_version }}/g; s/%release_prefix%/${{ env.RELEASE_PREFIX }}/g" \
-          .github/RELEASE_TEMPLATE/Release_Notes_YT21.33.6.md > release_notes_prepared_ios_16.md
-          fi
-          
-      - name: Choose Releases Notes
-        run: |
-          if [ "${{ env.YT_VERSION }}" = "20.21.6" ]; then
-           echo "NOTES_SELECTED=release_notes_prepared_ios_15.md" >> $GITHUB_ENV
-          elif [ "${{ env.YT_VERSION }}" = "21.33.6" ]; then
-           echo "NOTES_SELECTED=release_notes_prepared_ios_16.md" >> $GITHUB_ENV
-          else
-           echo "NOTES_SELECTED=release_notes_prepared.md" >> $GITHUB_ENV
-          fi
-
-      - name: Define compatibility app in release title
-        run: |
-          if [ "${{ env.YT_VERSION }}" = "20.21.6" ]; then
-           echo "IOS_COMPATIBILITY=(iOS 15+)" >> $GITHUB_ENV
-          elif [ "${{ env.YT_VERSION }}" = "21.33.6" ]; then
-           echo "IOS_COMPATIBILITY=(iOS 16+)" >> $GITHUB_ENV
-          else
-           echo "IOS_COMPATIBILITY=" >> $GITHUB_ENV
-          fi
+          {
+            echo "## YouTubePro $MOD_VERSION"
+            echo "- **YouTube:** \`$YT_VERSION\`"
+            echo "- **YTPlus:** \`$TWEAK_VERSION\`"
+            echo "- **YouTubeProDL (download manager):** $ENABLE_DLMANAGER"
+          } > release_notes_prepared.md
+          cat release_notes_prepared.md
 
       - name: Upload to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ inputs.tweak_version }}_${{ env.YT_VERSION }}(${{ github.run_number }})
-          name: ${{ env.RELEASE_PREFIX }} ${{ inputs.tweak_version }} and ${{ env.YT_VERSION }} ${{ env.IOS_COMPATIBILITY }}
-          files: ${{ env.RELEASE_PREFIX }}_${{ env.YT_VERSION }}_${{ inputs.tweak_version }}.ipa
+          tag_name: v${{ inputs.mod_version }}
+          name: YouTubePro ${{ inputs.mod_version }}
+          files: ${{ env.IPA_NAME }}
           draft: true
-          body_path: ${{ env.NOTES_SELECTED }}
+          body_path: release_notes_prepared.md
 
       - name: Output Release URL
         run: |
-          echo "::notice::🚀Build completed! Release available at: https://github.com/${{ github.repository }}/releases"
+          echo "::notice::Build completed! Draft release available at: https://github.com/${{ github.repository }}/releases"
