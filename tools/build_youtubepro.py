@@ -8,6 +8,9 @@ YouTubePro release IPA so auto-update rebuilds are self-contained.
 """
 import argparse, hashlib, json, os, plistlib, re, struct, sys, zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from verify_addon import verify_addon_bytes
+
 APP = 'Payload/YouTube.app/'
 ADDON_NAME = 'YouTubeProAddOn.dylib'
 EXTRA_DYLIBS = ['YouGroupSettings.dylib', 'YTABConfig.dylib', 'YTweaks.dylib',
@@ -204,6 +207,15 @@ def main():
     ap.add_argument('--out', required=True)
     args = ap.parse_args()
 
+    # Fail fast if the add-on was linked wrong (1.9.4 launch crash:
+    # _NSTemporaryDirectory attributed to libSystem by a bad stub).
+    addon_bytes = open(args.addon_dylib, 'rb').read()
+    link_errors = verify_addon_bytes(addon_bytes)
+    if link_errors:
+        for e in link_errors:
+            print('add-on link check ERROR:', e, file=sys.stderr)
+        sys.exit('add-on link check failed; refusing to package')
+
     zin = zipfile.ZipFile(args.base_ipa)
     zex = zipfile.ZipFile(args.extras_from)
     ex_names = zex.namelist()
@@ -227,7 +239,7 @@ def main():
     for n in ex_names:
         if n.startswith(APP + 'Frameworks/CydiaSubstrate.framework/') and not n.endswith('/'):
             added[n] = zex.read(n)
-    added[APP + 'Frameworks/' + ADDON_NAME] = open(args.addon_dylib, 'rb').read()
+    added[APP + 'Frameworks/' + ADDON_NAME] = addon_bytes
 
     want_loads = ['@rpath/' + n for n in EXTRA_DYLIBS] + ['@rpath/' + ADDON_NAME]
     loc_changed = {}
@@ -339,6 +351,7 @@ def main():
                                 + ytk.count(b'activation'),
         'extra_localizable_changed': extra_loc_changed,
         'extra_ja_brand_residual': extra_ja_residual,
+        'addon_link_check_errors': verify_addon_bytes(addon),
         'addon_github_redirect': b'github.com/d51youkun/YouTubePro' in addon,
         'addon_speed_10x': b'YTVarispeedSwitchControllerImpl' in addon
                            and b'maximumPlaybackRate' in addon,
