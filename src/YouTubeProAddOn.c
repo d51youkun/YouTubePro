@@ -13,6 +13,8 @@
 //   Island stays empty while YouTube is open (restored on resign active)
 // - Seeds: downloads auto-add to Photos, Shorts Ask/Save/Remix hidden,
 //   Premium promos hidden
+// - Download formats are limited to Photos-compatible ones
+//   (H.264/HEVC video + AAC audio in mp4; VP9/AV1/Opus/webm excluded)
 // The upstream tweak is free/open-source (MIT); license texts are kept in
 // the repository. No download hooks, no gate hooks.
 typedef void *id;
@@ -567,6 +569,82 @@ static void installSpeedPresetHooks(void) {
     if (classes) free(classes);
 }
 
+// ---------- download formats: Photos-compatible only ----------
+// Downloads auto-add to Photos (1.9.2 seed), but the upstream format
+// list also offers VP9/AV1 video and Opus audio (webm), which Photos
+// rejects on import (PHPhotosErrorDomain 3302) and which then stay in
+// the library as files Photos cannot play. Every download path
+// (SABR / TV client / Direct, video / audio / Shorts / playlists)
+// builds its choices from +[YTKACEStreamResolver
+// optionsFromPlayerResponse:], so filtering that one list keeps every
+// downloaded file H.264/HEVC + AAC in an mp4 container. YouTube only
+// serves H.264 up to 1080p, so 1440p/2160p (VP9/AV1 only) no longer
+// appear; at the same resolution H.264 was already preferred upstream.
+// This is not a seed: it always applies, including for users updating
+// from 1.9.2, and there is no setting that brings the excluded formats
+// back. If a video somehow has no compatible video (or audio) format
+// at all, the original list for that kind is kept so the download
+// itself does not break.
+static BOOL mimeIsPhotosCompatible(const char *mime) {
+    if (!mime || !mime[0]) return NO;
+    if (strstr(mime, "webm") || strstr(mime, "vp09") || strstr(mime, "vp9") ||
+        strstr(mime, "av01") || strstr(mime, "opus"))
+        return NO;
+    if (strncmp(mime, "audio/mp4", 9) == 0) return YES;
+    if (strncmp(mime, "video/mp4", 9) == 0) {
+        if (!strstr(mime, "codecs=")) return YES;
+        return strstr(mime, "avc1") || strstr(mime, "hvc1") ||
+               strstr(mime, "hev1");
+    }
+    return NO;
+}
+static id myStreamOptions(id self, SEL _cmd, id playerResponse) {
+    id options = ((id (*)(id, SEL, id))objc_msgSend)(
+        self, S("ytpOrigStreamOptions:"), playerResponse);
+    if (!isKind(options, "NSArray")) return options;
+    NSUInteger n = ((NSUInteger (*)(id, SEL))objc_msgSend)(options, S("count"));
+    if (n == 0) return options;
+    id kept = MSG0(CLS("NSMutableArray"), "array");
+    NSUInteger keptVideo = 0, keptAudio = 0, origVideo = 0, origAudio = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        id option = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+            options, S("objectAtIndex:"), i);
+        id mime = responds(option, "mimeType") ? MSG0(option, "mimeType") : NULL;
+        id lower = mime ? MSG0(mime, "lowercaseString") : NULL;
+        const char *m = CSTR(lower);
+        BOOL isAudio = strncmp(m, "audio/", 6) == 0;
+        if (isAudio) origAudio++; else origVideo++;
+        if (mimeIsPhotosCompatible(m)) {
+            MSG1(kept, "addObject:", option);
+            if (isAudio) keptAudio++; else keptVideo++;
+        }
+    }
+    if ((origVideo == 0 || keptVideo > 0) && (origAudio == 0 || keptAudio > 0))
+        return MSG0(kept, "copy");
+    // No compatible format of one kind: keep the originals of that kind
+    // (download still works; Photos import may fall back to the library).
+    id out = MSG0(CLS("NSMutableArray"), "array");
+    for (NSUInteger i = 0; i < n; i++) {
+        id option = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+            options, S("objectAtIndex:"), i);
+        id mime = responds(option, "mimeType") ? MSG0(option, "mimeType") : NULL;
+        id lower = mime ? MSG0(mime, "lowercaseString") : NULL;
+        const char *m = CSTR(lower);
+        BOOL isAudio = strncmp(m, "audio/", 6) == 0;
+        BOOL kindHasCompatible = isAudio ? keptAudio > 0 : keptVideo > 0;
+        if (!kindHasCompatible || mimeIsPhotosCompatible(m))
+            MSG1(out, "addObject:", option);
+    }
+    return MSG0(out, "copy");
+}
+static void installDownloadFormatHook(void) {
+    Class resolver = objc_getClass("YTKACEStreamResolver");
+    if (!resolver) return;
+    if (responds((id)resolver, "ytpOrigStreamOptions:")) return;
+    swizzleClassMethod(resolver, "optionsFromPlayerResponse:",
+                       "ytpOrigStreamOptions:", (IMP)myStreamOptions, "@@:@");
+}
+
 // ---------- late hook installation ----------
 static BOOL gLateHooksInstalled = NO;
 static void installLateHooks(void) {
@@ -584,6 +662,7 @@ static void installLateHooks(void) {
     }
     installMaxRateHooks();
     installSpeedPresetHooks();
+    installDownloadFormatHook();
 }
 
 // ---------- settings buttons / welcome link hiding ----------
@@ -726,6 +805,9 @@ static void init(void) {
     swizzleClassMethod(objc_getClass("NSURL"), "URLWithString:relativeToURL:",
                        "ytpOrigURLWithString:relativeToURL:",
                        (IMP)myURLWithStringRelative, "@@:@@");
+    // The upstream dylib may already be loaded; if not, the late-hook
+    // pass on first viewDidAppear installs this instead.
+    installDownloadFormatHook();
 
     id d = defaults();
     if (d) {
