@@ -1,8 +1,10 @@
-// YouTubePro add-on dylib.
+// YouTubePro add-on dylib (Japanese edition).
 // - Settings plist export/import buttons (YouTubePro.plist, old names readable)
-// - Hides developer/credits/special-thanks/other-projects sections and footer
+// - Hides developer/credits/donate UI rows and the ABOUT section
 // - Replaces visible upstream brand text with YouTubePro
-// No download hooks, no license/gate hooks. License authentication is untouched.
+// - Japanese display names for the bundled extra tweaks
+// The upstream tweak is free/open-source (MIT); license texts are kept in
+// the repository. No download hooks, no gate hooks.
 typedef void *id;
 typedef void *Class;
 typedef void *SEL;
@@ -54,17 +56,51 @@ static BOOL isKind(id o, const char *cls) {
 }
 
 // ---------- brand text replacement ----------
+static const char *kExactJa[][2] = {
+    {"YTABConfig", "A/Bテスト設定"},
+    {"YTweaks", "追加調整"},
+    {"DontEatMyContent", "コンテンツ保持"},
+    {"Gonerino", "ブロックフィルター"},
+    {"Developer", "開発者"},
+    {"Credits", "クレジット"},
+    {"Return YouTube Dislike", "低評価数の復活"},
+    {"Open in YTKACE", "YouTubeProで開く"},
+    {NULL, NULL}
+};
 static id brandFixed(id text) {
     if (!text) return text;
     const char *t = CSTR(text);
-    if (!strstr(t, "YTKPlus") && !strstr(t, "YTKillerPlus")) return text;
-    if (strlen(t) > 300) return text;
-    id r = MSG2(text, "stringByReplacingOccurrencesOfString:withString:", STR("YTKillerPlus"), STR("YouTubePro"));
-    r = MSG2(r, "stringByReplacingOccurrencesOfString:withString:", STR("YTKPlus"), STR("YouTubePro"));
+    for (int i = 0; kExactJa[i][0]; i++)
+        if (strcmp(t, kExactJa[i][0]) == 0) return STR(kExactJa[i][1]);
+    if (!strstr(t, "YTKACE") && !strstr(t, "itzzace")) return text;
+    if (strlen(t) > 600) return text;
+    id r = MSG2(text, "stringByReplacingOccurrencesOfString:withString:", STR("YTKACE"), STR("YouTubePro"));
+    r = MSG2(r, "stringByReplacingOccurrencesOfString:withString:", STR("itzzace"), STR("夏村洋平"));
     return r;
+}
+static BOOL isBadLabelText(const char *t) {
+    if (!t || !t[0]) return NO;
+    return strcmp(t, "itzzace") == 0 || strcmp(t, "寄付") == 0 ||
+           strcmp(t, "Ko-fiで寄付") == 0 ||
+           strcmp(t, "Gonerinoの開発を支援") == 0 ||
+           strcmp(t, "ブロックフィルターの開発を支援") == 0 ||
+           strcmp(t, "Donate") == 0 || strcmp(t, "Donate on Ko-fi") == 0;
+}
+static void hideEnclosingCell(id view) {
+    id v = view;
+    for (int i = 0; v && i < 8; i++) {
+        if (isKind(v, "UITableViewCell")) {
+            MSG1(v, "setHidden:", (id)(NSInteger)YES);
+            id content = MSG0(v, "contentView");
+            if (content) MSG1(content, "setHidden:", (id)(NSInteger)YES);
+            return;
+        }
+        v = MSG0(v, "superview");
+    }
 }
 static void myLabelSetText(id self, SEL _cmd, id text) {
     ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigLabelSetText:"), brandFixed(text));
+    if (isBadLabelText(CSTR(text))) hideEnclosingCell(self);
 }
 static void myVCSetTitle(id self, SEL _cmd, id title) {
     ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigVCSetTitle:"), brandFixed(title));
@@ -80,14 +116,14 @@ static BOOL myHasPrefix(id self, SEL _cmd, id prefix) {
     const char *p = CSTR(prefix);
     if (p[0] == 'Y' && strcmp(p, "YouTubePro_") == 0) {
         const char *t = CSTR(self);
-        if (strncmp(t, "YTKPlus_Backup", 14) == 0) return YES;
+        if (strncmp(t, "YTKACE_Backup", 13) == 0) return YES;
     }
     return ((BOOL (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigHasPrefix:"), prefix);
 }
 static BOOL myIsEqualToString(id self, SEL _cmd, id other) {
     const char *o = CSTR(other);
     if (o[0] == 'Y' && strcmp(o, "YouTubePro.zip") == 0) {
-        if (strcmp(CSTR(self), "YTKPlus_Backup.zip") == 0) return YES;
+        if (strcmp(CSTR(self), "YTKACE_Backup.zip") == 0) return YES;
     }
     return ((BOOL (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigIsEqualToString:"), other);
 }
@@ -156,186 +192,66 @@ static void didPick(id self, SEL _cmd, id picker, id urls) {
     showAlert("設定を読み込みました。再起動で反映されます。");
 }
 
-// ---------- developer/credits section filtering ----------
-static const char *kBadHeaders[] = {
-    "Developer", "Credits", "Special Thanks", "Other Projects",
-    "開発者", "クレジット", "特別感謝", "その他のプロジェクト",
-    "Desarrollador", "Créditos", "Agradecimientos especiales", "Otros proyectos",
-    "Développeur", "Crédits", "Remerciements spéciaux", "Autres projets",
-    "Entwickler", "Besonderer Dank", "Weitere Projekte",
-    "Sviluppatore", "Crediti", "Ringraziamenti Speciali", "Altri Progetti",
-    "Deweloper", "Podziękowania", "Specjalne podziękowania", "Inne projekty",
-    "Geliştirici", "Katkıda Bulunanlar", "Özel Teşekkürler", "Diğer Projeler",
-    "Nhà phát triển", "Tác giả", "Đặc biệt cảm ơn", "Dự án khác",
-    "Разработчик", "Авторы", "Особая благодарность", "Другие проекты",
-    "المطور", "الاعتمادات", "شكر خاص", "مشاريع أخرى",
-    "پەرەپێدەر", "پێزانینەکان", "سوپاسە تایبەتی", "پڕۆژەی تر",
-    "开发者", "贡献者", "特别感谢", "其他项目",
-    "開發者", "開發與貢獻", "特別鳴謝", "其他專案",
-    "개발자", "크레딧", "특별 감사", "기타 프로젝트",
-    NULL
-};
-static BOOL isBadHeader(const char *t) {
-    if (!t || !t[0]) return NO;
-    for (int i = 0; kBadHeaders[i]; i++)
-        if (strcmp(t, kBadHeaders[i]) == 0) return YES;
-    if (strstr(t, "iKarwan") || strstr(t, "ikghd")) return YES;
-    return NO;
+// ---------- ABOUT (developer) section removal ----------
+// YTKACERootOptionsController appends one ABOUT section (developer row +
+// device info) after the menu sections. Dropping the last section removes
+// the developer/credits entry without touching the menu sections.
+static NSInteger myRootNumberOfSections(id self, SEL _cmd, id table) {
+    NSInteger orig = ((NSInteger (*)(id, SEL, id))objc_msgSend)(
+        self, S("ytpOrigRootNumberOfSections:"), table);
+    return orig > 0 ? orig - 1 : orig;
 }
-static BOOL isBadRowText(const char *t) {
-    if (!t || !t[0]) return NO;
-    if (isBadHeader(t)) return YES;
-    if (strcmp(t, "iKarwan") == 0 || strcmp(t, "iKG Workspace") == 0 ||
-        strcmp(t, "ikg") == 0) return YES;
-    if (strstr(t, "repo.ikghd") || strstr(t, "twitter.com/ikg") ||
-        strstr(t, "ikghd.me") || strstr(t, "ikghd.site")) return YES;
-    return NO;
-}
-// Recursively check UILabel texts under a view.
-static BOOL viewHasBadText(id view, int depth) {
-    if (!view || depth > 8) return NO;
-    if (isKind(view, "UILabel")) {
-        if (isBadRowText(CSTR(MSG0(view, "text")))) return YES;
+
+// ---------- settings buttons / welcome link hiding ----------
+typedef struct { double x, y, w, h; } YTPRect;
+static void hideWelcomeLinks(id view, int depth) {
+    if (!view || depth > 10) return;
+    if (isKind(view, "UIButton")) {
+        id title = ((id (*)(id, SEL, NSInteger))objc_msgSend)(view, S("titleForState:"), (NSInteger)0);
+        const char *tt = CSTR(title);
+        if (strstr(tt, "GitHub") || strstr(tt, "Telegram"))
+            MSG1(view, "setHidden:", (id)(NSInteger)YES);
     }
     id subs = MSG0(view, "subviews");
     NSUInteger n = subs ? ((NSUInteger (*)(id, SEL))objc_msgSend)(subs, S("count")) : 0;
     for (NSUInteger i = 0; i < n; i++) {
         id sub = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(subs, S("objectAtIndex:"), i);
-        if (viewHasBadText(sub, depth + 1)) return YES;
-    }
-    return NO;
-}
-
-static int gSectionMap[64];
-static int gSectionMapCount = -1;
-static int gOrigSectionCount = 0;
-static id gMapOwner = NULL;
-
-static void rebuildSectionMap(id self, id table) {
-    NSInteger orig = ((NSInteger (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigNumberOfSections:"), table);
-    gOrigSectionCount = (int)orig;
-    gSectionMapCount = 0;
-    gMapOwner = self;
-    for (NSInteger s = 0; s < orig && gSectionMapCount < 64; s++) {
-        id title = ((id (*)(id, SEL, id, NSInteger))objc_msgSend)(
-            self, S("ytpOrigTitleForHeader:section:"), table, s);
-        if (isBadHeader(CSTR(title))) continue;
-        gSectionMap[gSectionMapCount++] = (int)s;
+        hideWelcomeLinks(sub, depth + 1);
     }
 }
-static int mapSection(id self, id table, NSInteger section) {
-    if (gMapOwner != self || gSectionMapCount < 0) rebuildSectionMap(self, table);
-    if (section < 0 || section >= gSectionMapCount) return (int)section;
-    return gSectionMap[section];
+static id makeHeaderButton(const char *title, SEL action, double x, double width) {
+    id btn = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
+        CLS("UIButton"), S("buttonWithType:"), (NSInteger)1); // System
+    YTPRect frame = {x, 10, 78, 36};
+    ((void (*)(id, SEL, YTPRect))objc_msgSend)(btn, S("setFrame:"), frame);
+    ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(btn, S("setTitle:forState:"), STR(title), (NSInteger)0);
+    id font = ((id (*)(id, SEL, double, double))objc_msgSend)(
+        CLS("UIFont"), S("systemFontOfSize:weight:"), 14.0, 0.3);
+    id label = MSG0(btn, "titleLabel");
+    if (label && font) MSG1(label, "setFont:", font);
+    ((void (*)(id, SEL, id, SEL, NSUInteger))objc_msgSend)(
+        btn, S("addTarget:action:forControlEvents:"), gHandler, action, (NSUInteger)(1 << 6));
+    MSG1(btn, "setTag:", (id)(NSInteger)0x59545031);
+    (void)width;
+    return btn;
 }
-static id makeIndexPath(NSInteger row, NSInteger section) {
-    return ((id (*)(id, SEL, NSInteger, NSInteger))objc_msgSend)(
-        CLS("NSIndexPath"), S("indexPathForRow:inSection:"), row, section);
-}
-static NSInteger ipRow(id ip) { return ((NSInteger (*)(id, SEL))objc_msgSend)(ip, S("row")); }
-static NSInteger ipSection(id ip) { return ((NSInteger (*)(id, SEL))objc_msgSend)(ip, S("section")); }
-
-static NSInteger myNumberOfSections(id self, SEL _cmd, id table) {
-    rebuildSectionMap(self, table);
-    return gSectionMapCount;
-}
-static NSInteger myNumberOfRows(id self, SEL _cmd, id table, NSInteger section) {
-    return ((NSInteger (*)(id, SEL, id, NSInteger))objc_msgSend)(
-        self, S("ytpOrigNumberOfRows:section:"), table, (NSInteger)mapSection(self, table, section));
-}
-static id myCellForRow(id self, SEL _cmd, id table, id ip) {
-    id oip = makeIndexPath(ipRow(ip), mapSection(self, table, ipSection(ip)));
-    id cell = ((id (*)(id, SEL, id, id))objc_msgSend)(self, S("ytpOrigCellForRow:indexPath:"), table, oip);
-    if (cell && viewHasBadText(cell, 0)) {
-        MSG1(cell, "setHidden:", (id)(NSInteger)YES);
-        id content = MSG0(cell, "contentView");
-        if (content) MSG1(content, "setHidden:", (id)(NSInteger)YES);
-    }
-    return cell;
-}
-static void myDidSelect(id self, SEL _cmd, id table, id ip) {
-    id oip = makeIndexPath(ipRow(ip), mapSection(self, table, ipSection(ip)));
-    ((void (*)(id, SEL, id, id))objc_msgSend)(self, S("ytpOrigDidSelect:indexPath:"), table, oip);
-}
-static id myTitleForHeader(id self, SEL _cmd, id table, NSInteger section) {
-    return ((id (*)(id, SEL, id, NSInteger))objc_msgSend)(
-        self, S("ytpOrigTitleForHeader:section:"), table, (NSInteger)mapSection(self, table, section));
-}
-static BOOL footerIsBad(id self, id table, NSInteger origSection) {
-    id view = ((id (*)(id, SEL, id, NSInteger))objc_msgSend)(
-        self, S("ytpOrigViewForFooter:section:"), table, origSection);
-    if (!view) return NO;
-    if (viewHasBadText(view, 0)) return YES;
-    // Footer with "made in"/credit wording in any label.
-    return NO;
-}
-static id myViewForFooter(id self, SEL _cmd, id table, NSInteger section) {
-    NSInteger orig = mapSection(self, table, section);
-    if (footerIsBad(self, table, orig)) return NULL;
-    return ((id (*)(id, SEL, id, NSInteger))objc_msgSend)(
-        self, S("ytpOrigViewForFooter:section:"), table, orig);
-}
-static CGFloat myHeightForFooter(id self, SEL _cmd, id table, NSInteger section) {
-    NSInteger orig = mapSection(self, table, section);
-    if (footerIsBad(self, table, orig)) return 0;
-    return ((CGFloat (*)(id, SEL, id, NSInteger))objc_msgSend)(
-        self, S("ytpOrigHeightForFooter:section:"), table, orig);
-}
-static CGFloat myEstHeightForFooter(id self, SEL _cmd, id table, NSInteger section) {
-    NSInteger orig = mapSection(self, table, section);
-    if (footerIsBad(self, table, orig)) return 0;
-    return ((CGFloat (*)(id, SEL, id, NSInteger))objc_msgSend)(
-        self, S("ytpOrigEstHeightForFooter:section:"), table, orig);
-}
-static BOOL gHasOrigHeightForRow = NO;
-static CGFloat myHeightForRow(id self, SEL _cmd, id table, id ip) {
-    NSInteger origSection = mapSection(self, table, ipSection(ip));
-    // Only probe rows near the end (developer/credits live there) to avoid
-    // configuring every cell up front.
-    if (origSection >= gOrigSectionCount - 2) {
-        id oip = makeIndexPath(ipRow(ip), origSection);
-        id cell = ((id (*)(id, SEL, id, id))objc_msgSend)(self, S("ytpOrigCellForRow:indexPath:"), table, oip);
-        if (cell && viewHasBadText(cell, 0)) return 0;
-    }
-    if (gHasOrigHeightForRow) {
-        id oip = makeIndexPath(ipRow(ip), origSection);
-        return ((CGFloat (*)(id, SEL, id, id))objc_msgSend)(
-            self, S("ytpOrigHeightForRow:indexPath:"), table, oip);
-    }
-    CGFloat rh = ((CGFloat (*)(id, SEL))objc_msgSend)(table, S("rowHeight"));
-    return rh > 0 ? rh : -1; // -1 = UITableViewAutomaticDimension
-}
-
-// ---------- settings buttons ----------
 static void myViewDidAppear(id self, SEL _cmd, BOOL animated) {
     ((void (*)(id, SEL, BOOL))objc_msgSend)(self, S("ytpOrigViewDidAppear:"), animated);
     const char *cls = object_getClassName(self);
-    id title = MSG0(self, "title");
-    const char *t = CSTR(title);
-    int isSettings = (strstr(cls, "YTKsettings") || strstr(cls, "TabBarSettings") ||
-                      strstr(t, "YouTubePro") || strstr(t, "YTK") || strstr(t, "Killer"));
-    if (!isSettings) return;
-    gVC = self;
-    id nav = MSG0(self, "navigationItem");
-    if (!nav) return;
-    id existing = MSG0(nav, "rightBarButtonItems");
-    NSUInteger count = existing ? ((NSUInteger (*)(id, SEL))objc_msgSend)(existing, S("count")) : 0;
-    for (NSUInteger i = 0; i < count; i++) {
-        id item = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(existing, S("objectAtIndex:"), i);
-        if (strcmp(CSTR(MSG0(item, "title")), "書き出し") == 0) return;
+    if (strcmp(cls, "YTKACEWelcomeController") == 0) {
+        hideWelcomeLinks(MSG0(self, "view"), 0);
+        return;
     }
-    id exp = ((id (*)(id, SEL, id, NSInteger, id, SEL))objc_msgSend)(
-        MSG0(CLS("UIBarButtonItem"), "alloc"), S("initWithTitle:style:target:action:"),
-        STR("書き出し"), (NSInteger)0, gHandler, S("ytpExport:"));
-    id imp = ((id (*)(id, SEL, id, NSInteger, id, SEL))objc_msgSend)(
-        MSG0(CLS("UIBarButtonItem"), "alloc"), S("initWithTitle:style:target:action:"),
-        STR("読み込み"), (NSInteger)0, gHandler, S("ytpImport:"));
-    id mut = MSG0(MSG0(CLS("NSMutableArray"), "alloc"), "init");
-    MSG1(mut, "addObject:", exp);
-    MSG1(mut, "addObject:", imp);
-    for (NSUInteger i = 0; i < count; i++)
-        MSG1(mut, "addObject:", ((id (*)(id, SEL, NSUInteger))objc_msgSend)(existing, S("objectAtIndex:"), i));
-    MSG1(nav, "setRightBarButtonItems:", mut);
+    if (strcmp(cls, "YTKACERootOptionsController") != 0) return;
+    gVC = self;
+    id view = MSG0(self, "view");
+    if (!view) return;
+    id existing = ((id (*)(id, SEL, NSInteger))objc_msgSend)(view, S("viewWithTag:"), (NSInteger)0x59545031);
+    if (existing) return;
+    YTPRect bounds = ((YTPRect (*)(id, SEL))objc_msgSend)(view, S("bounds"));
+    double w = bounds.w > 0 ? bounds.w : 390;
+    MSG1(view, "addSubview:", makeHeaderButton("書き出し", S("ytpExport:"), 54, w));
+    MSG1(view, "addSubview:", makeHeaderButton("読み込み", S("ytpImport:"), w - 132, w));
 }
 
 // ---------- real YouTube version declaration ----------
@@ -360,21 +276,6 @@ static void swizzle(Class cls, const char *origSel, const char *newSel, IMP imp,
     class_addMethod(cls, S(newSel), imp, types);
     Method mine = class_getInstanceMethod(cls, S(newSel));
     if (mine) method_exchangeImplementations(orig, mine);
-}
-
-static void migrateDownloadFolder(void) {
-    id dirs = NSSearchPathForDirectoriesInDomains(9, 1, YES); // Documents
-    id docs = MSG0(dirs, "firstObject");
-    if (!docs) return;
-    id fm = MSG0(CLS("NSFileManager"), "defaultManager");
-    if (!fm) return;
-    id oldPath = MSG1(docs, "stringByAppendingPathComponent:", STR("YTKPlus"));
-    id newPath = MSG1(docs, "stringByAppendingPathComponent:", STR("YTPro"));
-    BOOL oldExists = ((BOOL (*)(id, SEL, id))objc_msgSend)(fm, S("fileExistsAtPath:"), oldPath);
-    BOOL newExists = ((BOOL (*)(id, SEL, id))objc_msgSend)(fm, S("fileExistsAtPath:"), newPath);
-    if (oldExists && !newExists)
-        ((BOOL (*)(id, SEL, id, id, id *))objc_msgSend)(
-            fm, S("moveItemAtPath:toPath:error:"), oldPath, newPath, NULL);
 }
 
 __attribute__((constructor))
@@ -402,35 +303,17 @@ static void init(void) {
     swizzle(objc_getClass("NSBundle"), "objectForInfoDictionaryKey:", "ytpOrigObjectForInfoKey:",
             (IMP)myObjectForInfoKey, "@@:@");
 
-    Class settings = objc_getClass("iKarwanYTKsettings");
-    if (settings) {
-        swizzle(settings, "numberOfSectionsInTableView:", "ytpOrigNumberOfSections:",
-                (IMP)myNumberOfSections, "q@:@");
-        swizzle(settings, "tableView:numberOfRowsInSection:", "ytpOrigNumberOfRows:section:",
-                (IMP)myNumberOfRows, "q@:@q");
-        swizzle(settings, "tableView:cellForRowAtIndexPath:", "ytpOrigCellForRow:indexPath:",
-                (IMP)myCellForRow, "@@:@@");
-        swizzle(settings, "tableView:didSelectRowAtIndexPath:", "ytpOrigDidSelect:indexPath:",
-                (IMP)myDidSelect, "v@:@@");
-        swizzle(settings, "tableView:titleForHeaderInSection:", "ytpOrigTitleForHeader:section:",
-                (IMP)myTitleForHeader, "@@:@q");
-        swizzle(settings, "tableView:viewForFooterInSection:", "ytpOrigViewForFooter:section:",
-                (IMP)myViewForFooter, "@@:@q");
-        swizzle(settings, "tableView:heightForFooterInSection:", "ytpOrigHeightForFooter:section:",
-                (IMP)myHeightForFooter, "d@:@q");
-        swizzle(settings, "tableView:estimatedHeightForFooterInSection:", "ytpOrigEstHeightForFooter:section:",
-                (IMP)myEstHeightForFooter, "d@:@q");
-        Method hfr = class_getInstanceMethod(settings, S("tableView:heightForRowAtIndexPath:"));
-        Class superCls = objc_getClass("UITableViewController");
-        Method superHfr = superCls ? class_getInstanceMethod(superCls, S("tableView:heightForRowAtIndexPath:")) : NULL;
-        if (hfr && (!superHfr || method_getImplementation(hfr) != method_getImplementation(superHfr))) {
-            gHasOrigHeightForRow = YES;
-            swizzle(settings, "tableView:heightForRowAtIndexPath:", "ytpOrigHeightForRow:indexPath:",
-                    (IMP)myHeightForRow, "d@:@@");
-        } else {
-            class_addMethod(settings, S("tableView:heightForRowAtIndexPath:"),
-                            (IMP)myHeightForRow, "d@:@@");
-        }
+    Class root = objc_getClass("YTKACERootOptionsController");
+    if (root) {
+        swizzle(root, "numberOfSectionsInTableView:", "ytpOrigRootNumberOfSections:",
+                (IMP)myRootNumberOfSections, "q@:@");
     }
-    migrateDownloadFolder();
+    // Do not prompt for upstream updates inside YouTubePro; updates are
+    // delivered through the YouTubePro release/source instead.
+    id d = defaults();
+    if (d) {
+        id key = STR("YTKACE.Preference.App.UpdateAlerts");
+        if (!MSG1(d, "objectForKey:", key))
+            MSG2(d, "setObject:forKey:", MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)NO), key);
+    }
 }
