@@ -86,12 +86,9 @@ jobs:
 
       - name: Compile add-on dylib
         if: steps.decide.outputs.build == 'true'
-        run: |
-          clang -arch arm64 -miphoneos-version-min=15.0 -dynamiclib -O2 \
-            -install_name @rpath/YouTubeProAddOn.dylib \
-            -o YouTubeProAddOn.dylib src/YouTubeProAddOn.c \
-            -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
-            -framework Foundation -framework UIKit
+        # Canonical build (same script as local builds); it also runs
+        # tools/verify_addon.py so a mis-linked add-on fails here.
+        run: bash tools/compile_addon.sh YouTubeProAddOn.dylib
 
       - name: Build IPA
         if: steps.decide.outputs.build == 'true'
