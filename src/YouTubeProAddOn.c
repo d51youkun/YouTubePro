@@ -7,7 +7,12 @@
 //   neutralizes donate/community links
 // - Declares the real YouTube version through every NSBundle path
 //   (Info.plist carries the YouTubePro version for installers/sources)
-// - Extends the playback speed menu to 0.25x-10x
+// - Extends the playback speed menu to 0.25x-10x, preset chips
+//   0.25 / 1.0 / 3 / 5 / 10
+// - Holds Now Playing info back while the app is active so the Dynamic
+//   Island stays empty while YouTube is open (restored on resign active)
+// - Seeds: downloads auto-add to Photos, Shorts Ask/Save/Remix hidden,
+//   Premium promos hidden
 // The upstream tweak is free/open-source (MIT); license texts are kept in
 // the repository. No download hooks, no gate hooks.
 typedef void *id;
@@ -177,9 +182,17 @@ static void hideEnclosingCell(id view) {
     if (parent && isKind(parent, "UIButton"))
         MSG1(parent, "setHidden:", (id)(NSInteger)YES);
 }
+static BOOL isPremiumPromoText(const char *t) {
+    if (!t || !t[0]) return NO;
+    return strncmp(t, "YouTube Premium を", 19) == 0 ||
+           strncmp(t, "YouTube Premium for", 19) == 0 ||
+           strcmp(t, "購入とメンバーシップ") == 0 ||
+           strcmp(t, "Purchases and memberships") == 0;
+}
 static void myLabelSetText(id self, SEL _cmd, id text) {
     ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigLabelSetText:"), brandFixed(text));
-    if (isBadLabelText(CSTR(text))) hideEnclosingCell(self);
+    if (isBadLabelText(CSTR(text)) || isPremiumPromoText(CSTR(text)))
+        hideEnclosingCell(self);
 }
 static void myVCSetTitle(id self, SEL _cmd, id title) {
     ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigVCSetTitle:"), brandFixed(title));
@@ -432,6 +445,128 @@ static id myVarispeedInit(id self, SEL _cmd) {
     return controller;
 }
 
+// ---------- Dynamic Island: hold Now Playing while app is active ----------
+// While YouTube is open the Dynamic Island must stay empty. Now Playing
+// info is held back (set to nil) whenever the app is active and handed
+// back as soon as the app resigns active, so background playback and the
+// lock screen keep working. The island hardware itself cannot be hidden
+// by an app; this removes the playback content from it.
+static id gHeldNowPlaying = NULL;
+static BOOL gAppActive = YES;
+static void holdNowPlaying(id info) {
+    if (gHeldNowPlaying) MSG0(gHeldNowPlaying, "release");
+    gHeldNowPlaying = info ? MSG0(info, "retain") : NULL;
+}
+static void mySetNowPlayingInfo(id self, SEL _cmd, id info) {
+    if (gAppActive) {
+        holdNowPlaying(info);
+        ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigSetNowPlayingInfo:"), NULL);
+        return;
+    }
+    ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigSetNowPlayingInfo:"), info);
+}
+static void appDidBecomeActive(id self, SEL _cmd, id note) {
+    gAppActive = YES;
+    Class centerCls = objc_getClass("MPNowPlayingInfoCenter");
+    if (!centerCls) return;
+    id center = MSG0((id)centerCls, "defaultCenter");
+    if (!center) return;
+    id current = MSG0(center, "nowPlayingInfo");
+    if (current) {
+        holdNowPlaying(current);
+        if (responds(center, "ytpOrigSetNowPlayingInfo:"))
+            ((void (*)(id, SEL, id))objc_msgSend)(center, S("ytpOrigSetNowPlayingInfo:"), NULL);
+    }
+}
+static void appWillResignActive(id self, SEL _cmd, id note) {
+    gAppActive = NO;
+    if (!gHeldNowPlaying) return;
+    Class centerCls = objc_getClass("MPNowPlayingInfoCenter");
+    id center = centerCls ? MSG0((id)centerCls, "defaultCenter") : NULL;
+    if (center && responds(center, "ytpOrigSetNowPlayingInfo:"))
+        ((void (*)(id, SEL, id))objc_msgSend)(
+            center, S("ytpOrigSetNowPlayingInfo:"), gHeldNowPlaying);
+    holdNowPlaying(NULL);
+}
+
+// ---------- speed preset chips: 0.25 / 1.0 / 3 / 5 / 10 ----------
+static const float kPresetRates[] = {0.25f, 1.0f, 3.0f, 5.0f, 10.0f};
+static const char *kPresetLabels[] = {"0.25", "1.0", "3", "5", "10"};
+static id presetArrayFrom(id original, BOOL labelsOnly) {
+    if (!isKind(original, "NSArray")) return original;
+    NSUInteger n = ((NSUInteger (*)(id, SEL))objc_msgSend)(original, S("count"));
+    if (n == 0) return original;
+    id first = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(original, S("objectAtIndex:"), (NSUInteger)0);
+    id out = MSG0(CLS("NSMutableArray"), "array");
+    if (labelsOnly || isKind(first, "NSString")) {
+        for (int i = 0; i < 5; i++) MSG1(out, "addObject:", STR(kPresetLabels[i]));
+        return MSG0(out, "copy");
+    }
+    if (isKind(first, "NSNumber")) {
+        for (int i = 0; i < 5; i++) {
+            id num = ((id (*)(id, SEL, double))objc_msgSend)(
+                CLS("NSNumber"), S("numberWithDouble:"), (double)kPresetRates[i]);
+            MSG1(out, "addObject:", num);
+        }
+        return MSG0(out, "copy");
+    }
+    // Option objects: rebuild through initWithTitle:rate: when available,
+    // otherwise mutate copies through KVC.
+    Class optionClass = (Class)object_getClass(first);
+    id probe = MSG0((id)optionClass, "alloc");
+    if (responds(probe, "initWithTitle:rate:")) {
+        for (int i = 0; i < 5; i++) {
+            id option = ((id (*)(id, SEL, id, float))objc_msgSend)(
+                MSG0((id)optionClass, "alloc"), S("initWithTitle:rate:"),
+                STR(kPresetLabels[i]), kPresetRates[i]);
+            if (option) MSG1(out, "addObject:", option);
+        }
+        if (((NSUInteger (*)(id, SEL))objc_msgSend)(out, S("count")) > 0)
+            return MSG0(out, "copy");
+        return original;
+    }
+    if (!responds(first, "setRate:")) return original;
+    for (int i = 0; i < 5 && (NSUInteger)i < n; i++) {
+        id option = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+            original, S("objectAtIndex:"), (NSUInteger)i);
+        id num = ((id (*)(id, SEL, double))objc_msgSend)(
+            CLS("NSNumber"), S("numberWithDouble:"), (double)kPresetRates[i]);
+        MSG2(option, "setValue:forKey:", num, STR("rate"));
+        MSG2(option, "setValue:forKey:", STR(kPresetLabels[i]), STR("title"));
+        MSG1(out, "addObject:", option);
+    }
+    return MSG0(out, "copy");
+}
+static id myPresetChipLabels(id self, SEL _cmd) {
+    id original = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigPresetChipLabels"));
+    return presetArrayFrom(original, YES);
+}
+static id myPresetOptions(id self, SEL _cmd) {
+    id original = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigPresetOptions"));
+    return presetArrayFrom(original, NO);
+}
+static void installSpeedPresetHooks(void) {
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    for (unsigned int i = 0; i < count; i++) {
+        Class cls = classes[i];
+        if (methodDefinedInClass(cls, "defaultPlaybackRateChipLabelsArray"))
+            swizzle(cls, "defaultPlaybackRateChipLabelsArray",
+                    "ytpOrigPresetChipLabels", (IMP)myPresetChipLabels, "@@:");
+        if (methodDefinedInClass(cls, "defaultPlaybackRateOptionsArray"))
+            swizzle(cls, "defaultPlaybackRateOptionsArray",
+                    "ytpOrigPresetOptions", (IMP)myPresetOptions, "@@:");
+        Class meta = (Class)object_getClass((id)cls);
+        if (meta && methodDefinedInClass(meta, "defaultPlaybackRateChipLabelsArray"))
+            swizzleClassMethod(cls, "defaultPlaybackRateChipLabelsArray",
+                               "ytpOrigPresetChipLabels", (IMP)myPresetChipLabels, "@@:");
+        if (meta && methodDefinedInClass(meta, "defaultPlaybackRateOptionsArray"))
+            swizzleClassMethod(cls, "defaultPlaybackRateOptionsArray",
+                               "ytpOrigPresetOptions", (IMP)myPresetOptions, "@@:");
+    }
+    if (classes) free(classes);
+}
+
 // ---------- late hook installation ----------
 static BOOL gLateHooksInstalled = NO;
 static void installLateHooks(void) {
@@ -448,6 +583,7 @@ static void installLateHooks(void) {
                 (IMP)myVarispeedInit, "@@:");
     }
     installMaxRateHooks();
+    installSpeedPresetHooks();
 }
 
 // ---------- settings buttons / welcome link hiding ----------
@@ -500,7 +636,16 @@ static void myViewDidAppear(id self, SEL _cmd, BOOL animated) {
         hideWelcomeLinks(MSG0(self, "view"), 0);
         return;
     }
-    if (strcmp(cls, "YTKACERootOptionsController") != 0) return;
+    // Show the export/import buttons on every settings page, not only
+    // the root: in the sidebar layout the root may never be the visible
+    // page, which made the buttons impossible to find in 1.9.1.
+    BOOL isSettingsPage =
+        strcmp(cls, "YTKACERootOptionsController") == 0 ||
+        strcmp(cls, "YTKACEOptionsController") == 0 ||
+        strcmp(cls, "YTKACEDownloadsController") == 0 ||
+        strcmp(cls, "YTKACEExperimentsController") == 0 ||
+        strcmp(cls, "YTKACETabEditorController") == 0;
+    if (!isSettingsPage) return;
     gVC = self;
     id view = MSG0(self, "view");
     if (!view) return;
@@ -516,9 +661,11 @@ static void myViewDidAppear(id self, SEL _cmd, BOOL animated) {
     YTPRect bounds = ((YTPRect (*)(id, SEL))objc_msgSend)(view, S("bounds"));
     double w = bounds.w > 0 ? bounds.w : 390;
     double h = bounds.h > 0 ? bounds.h : 700;
-    id exportBtn = makeFloatingButton("書き出し", S("ytpExport:"), w - 196, h - 150);
+    double bx = w - 196;
+    if (bx < 8) bx = 8;
+    id exportBtn = makeFloatingButton("書き出し", S("ytpExport:"), bx, h - 170);
     MSG1(exportBtn, "setTag:", (id)(NSInteger)0x59545031);
-    id importBtn = makeFloatingButton("読み込み", S("ytpImport:"), w - 102, h - 150);
+    id importBtn = makeFloatingButton("読み込み", S("ytpImport:"), bx + 94, h - 170);
     MSG1(importBtn, "setTag:", (id)(NSInteger)0x59545032);
     MSG1(view, "addSubview:", exportBtn);
     MSG1(view, "addSubview:", importBtn);
@@ -533,8 +680,30 @@ static void init(void) {
         class_addMethod(handlerCls, S("ytpExport:"), (IMP)exportTap, "v@:@");
         class_addMethod(handlerCls, S("ytpImport:"), (IMP)importTap, "v@:@");
         class_addMethod(handlerCls, S("documentPicker:didPickDocumentsAtURLs:"), (IMP)didPick, "v@:@@");
+        class_addMethod(handlerCls, S("ytpAppDidBecomeActive:"), (IMP)appDidBecomeActive, "v@:@");
+        class_addMethod(handlerCls, S("ytpAppWillResignActive:"), (IMP)appWillResignActive, "v@:@");
         objc_registerClassPair(handlerCls);
         gHandler = MSG0((id)handlerCls, "new");
+    }
+    swizzle(objc_getClass("MPNowPlayingInfoCenter"), "setNowPlayingInfo:",
+            "ytpOrigSetNowPlayingInfo:", (IMP)mySetNowPlayingInfo, "v@:@");
+    {
+        id app = MSG0(CLS("UIApplication"), "sharedApplication");
+        if (app) {
+            NSInteger state = ((NSInteger (*)(id, SEL))objc_msgSend)(app, S("applicationState"));
+            gAppActive = state == 0;
+        }
+        id nc = MSG0(CLS("NSNotificationCenter"), "defaultCenter");
+        if (nc && gHandler) {
+            ((void (*)(id, SEL, id, SEL, id, id))objc_msgSend)(
+                nc, S("addObserver:selector:name:object:"), gHandler,
+                S("ytpAppDidBecomeActive:"),
+                STR("UIApplicationDidBecomeActiveNotification"), NULL);
+            ((void (*)(id, SEL, id, SEL, id, id))objc_msgSend)(
+                nc, S("addObserver:selector:name:object:"), gHandler,
+                S("ytpAppWillResignActive:"),
+                STR("UIApplicationWillResignActiveNotification"), NULL);
+        }
     }
     swizzle(objc_getClass("UIViewController"), "viewDidAppear:", "ytpOrigViewDidAppear:",
             (IMP)myViewDidAppear, "v@:c");
@@ -582,6 +751,33 @@ static void init(void) {
                 MSG2(d, "setObject:forKey:", no, STR(offKeys[i]));
             MSG2(d, "setObject:forKey:",
                  MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)YES), marker);
+            MSG0(d, "synchronize");
+        }
+        // One-time seed (1.9.2): downloads auto-add to Photos
+        // (SaveLocation 1 = Photos for video and audio), the Shorts
+        // Ask (sparkle) / Save / Remix buttons start hidden, and
+        // Premium promos start blocked. Runs once; every value can be
+        // changed again in settings afterwards.
+        id marker192 = STR("YTP.Seeded192");
+        if (!MSG1(d, "objectForKey:", marker192)) {
+            id photos = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
+                CLS("NSNumber"), S("numberWithInteger:"), (NSInteger)1);
+            MSG2(d, "setObject:forKey:", photos,
+                 STR("YTKACE.Preference.Downloads.SaveLocation"));
+            MSG2(d, "setObject:forKey:", photos,
+                 STR("YTKACE.Preference.Downloads.AudioSaveLocation"));
+            id yes = MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)YES);
+            const char *onKeys[] = {
+                "YTKACE.Preference.Shorts.TopAskHidden",
+                "YTKACE.Preference.Shorts.AskHidden",
+                "YTKACE.Preference.Shorts.SaveHidden",
+                "YTKACE.Preference.Shorts.RemixHidden",
+                "YTKACE.Preference.Ads.PremiumPromosHidden",
+                NULL
+            };
+            for (int i = 0; onKeys[i]; i++)
+                MSG2(d, "setObject:forKey:", yes, STR(onKeys[i]));
+            MSG2(d, "setObject:forKey:", yes, marker192);
             MSG0(d, "synchronize");
         }
     }
