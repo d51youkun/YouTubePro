@@ -38,6 +38,21 @@ jobs:
           curl -fsSL -o "YouTubePro_${{ inputs.youtube_version }}_${{ inputs.version }}.ipa" '${{ inputs.ipa_url }}'
           echo '${{ inputs.sha256 }}  YouTubePro_${{ inputs.youtube_version }}_${{ inputs.version }}.ipa' | sha256sum -c -
           ls -lh *.ipa
+          # Guard against a mis-linked add-on (1.9.4 launch crash).
+          python3 - <<'PY'
+          import sys, zipfile
+          sys.path.insert(0, 'tools')
+          from verify_addon import verify_addon_bytes
+          ipa = 'YouTubePro_${{ inputs.youtube_version }}_${{ inputs.version }}.ipa'
+          addon = zipfile.ZipFile(ipa).read(
+              'Payload/YouTube.app/Frameworks/YouTubeProAddOn.dylib')
+          errors = verify_addon_bytes(addon)
+          if errors:
+              for e in errors:
+                  print('add-on link check ERROR:', e)
+              sys.exit('add-on link check failed; refusing to publish')
+          print('add-on link check OK')
+          PY
 
       - name: Create release
         env:
@@ -50,7 +65,11 @@ jobs:
           - 無料で利用できます。ライセンス認証はありません
           - ダウンロードで動画・音声・ショート・プレイリストを保存できます
           - 設定画面右下の「書き出し」「読み込み」で設定ファイル（YouTubePro.plist）を保存・復元できます
-          - 再生速度は0.25x〜10xまで選べます
+          - 再生速度は0.25x〜10xまで選べます（プリセットは0.25 / 1.0 / 3 / 5 / 10）
+          - ダウンロードは写真アプリへ自動で追加されます
+          - ダウンロード形式は写真アプリ対応形式（H.264/HEVC＋AACのmp4）に統一されています
+          - ショートのキラキラ・保存・リミックスボタンとPremiumの宣伝は表示されません
+          - YouTubeを開いている間、Dynamic Islandに再生情報は出ません
           - 土台はMITライセンスのオープンソースです（LICENSE / THIRD_PARTY_NOTICES.md 参照）
 
           <!-- upstream-version: ${{ inputs.upstream_version }} -->
