@@ -3,6 +3,11 @@
 // - Hides developer/credits/donate UI rows and the ABOUT section
 // - Replaces visible upstream brand text with YouTubePro
 // - Japanese display names for the bundled extra tweaks
+// - Redirects in-app GitHub links to the YouTubePro repository and
+//   neutralizes donate/community links
+// - Declares the real YouTube version through every NSBundle path
+//   (Info.plist carries the YouTubePro version for installers/sources)
+// - Extends the playback speed menu to 0.25x-10x
 // The upstream tweak is free/open-source (MIT); license texts are kept in
 // the repository. No download hooks, no gate hooks.
 typedef void *id;
@@ -22,16 +27,24 @@ extern Class objc_getClass(const char *);
 extern SEL sel_registerName(const char *);
 extern id objc_msgSend(id, SEL, ...);
 extern Method class_getInstanceMethod(Class, SEL);
+extern Method class_getClassMethod(Class, SEL);
 extern void method_exchangeImplementations(Method, Method);
 extern IMP method_getImplementation(Method);
+extern void method_getReturnType(Method, char *, unsigned long);
 extern Class objc_allocateClassPair(Class, const char *, unsigned long);
 extern void objc_registerClassPair(Class);
 extern BOOL class_addMethod(Class, SEL, IMP, const char *);
 extern const char *object_getClassName(id);
+extern id object_getClass(id);
+extern Class *objc_copyClassList(unsigned int *);
+extern Method *class_copyMethodList(Class, unsigned int *);
+extern SEL method_getName(Method);
+extern const char *sel_getName(SEL);
 extern int strcmp(const char *, const char *);
 extern int strncmp(const char *, const char *, unsigned long);
 extern char *strstr(const char *, const char *);
 extern unsigned long strlen(const char *);
+extern void free(void *);
 extern id NSTemporaryDirectory(void);
 extern id NSSearchPathForDirectoriesInDomains(unsigned long, unsigned long, BOOL);
 
@@ -54,17 +67,63 @@ static BOOL isKind(id o, const char *cls) {
     Class c = objc_getClass(cls);
     return c && ((BOOL (*)(id, SEL, Class))objc_msgSend)(o, S("isKindOfClass:"), c);
 }
+static BOOL responds(id o, const char *sel) {
+    return o && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(o, S("respondsToSelector:"), S(sel));
+}
+
+// ---------- Info.plist values (real YouTube version declaration) ----------
+static id infoValue(const char *key) {
+    id bundle = MSG0(CLS("NSBundle"), "mainBundle");
+    if (!bundle) return NULL;
+    if (responds(bundle, "ytpOrigObjectForInfoKey:"))
+        return MSG1(bundle, "ytpOrigObjectForInfoKey:", STR(key));
+    return MSG1(bundle, "objectForInfoDictionaryKey:", STR(key));
+}
+static id myObjectForInfoKey(id self, SEL _cmd, id key) {
+    const char *k = CSTR(key);
+    if (strcmp(k, "CFBundleShortVersionString") == 0 || strcmp(k, "CFBundleVersion") == 0) {
+        id real = ((id (*)(id, SEL, id))objc_msgSend)(
+            self, S("ytpOrigObjectForInfoKey:"), STR("YTPEBaseVersion"));
+        if (real) return real;
+    }
+    return ((id (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigObjectForInfoKey:"), key);
+}
+static id myInfoDictionary(id self, SEL _cmd) {
+    id info = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigInfoDictionary"));
+    id mainBundle = MSG0(CLS("NSBundle"), "mainBundle");
+    if (!info || self != mainBundle) return info;
+    id real = MSG1(info, "objectForKey:", STR("YTPEBaseVersion"));
+    if (!real) return info;
+    id copy = MSG0(info, "mutableCopy");
+    MSG2(copy, "setObject:forKey:", real, STR("CFBundleShortVersionString"));
+    MSG2(copy, "setObject:forKey:", real, STR("CFBundleVersion"));
+    MSG2(copy, "setObject:forKey:", STR("com.google.ios.youtube"), STR("CFBundleIdentifier"));
+    MSG2(copy, "setObject:forKey:", STR("YouTube"), STR("CFBundleDisplayName"));
+    MSG2(copy, "setObject:forKey:", STR("YouTube"), STR("CFBundleName"));
+    return copy;
+}
 
 // ---------- brand text replacement ----------
 static const char *kExactJa[][2] = {
     {"YTABConfig", "A/Bテスト設定"},
+    {"A/B", "A/Bテスト設定"},
     {"YTweaks", "追加調整"},
     {"DontEatMyContent", "コンテンツ保持"},
     {"Gonerino", "ブロックフィルター"},
+    {"Gonerino（ブロック）", "ブロックフィルター"},
     {"Developer", "開発者"},
     {"Credits", "クレジット"},
     {"Return YouTube Dislike", "低評価数の復活"},
     {"Open in YTKACE", "YouTubeProで開く"},
+    {NULL, NULL}
+};
+static const char *kReplace[][2] = {
+    {"YTKACE", "YouTubePro"},
+    {"itzzace", "夏村洋平"},
+    {"YTABConfig", "A/Bテスト設定"},
+    {"Gonerino", "ブロックフィルター"},
+    {"YTweaks", "追加調整"},
+    {"DontEatMyContent", "コンテンツ保持"},
     {NULL, NULL}
 };
 static id brandFixed(id text) {
@@ -72,10 +131,21 @@ static id brandFixed(id text) {
     const char *t = CSTR(text);
     for (int i = 0; kExactJa[i][0]; i++)
         if (strcmp(t, kExactJa[i][0]) == 0) return STR(kExactJa[i][1]);
-    if (!strstr(t, "YTKACE") && !strstr(t, "itzzace")) return text;
     if (strlen(t) > 600) return text;
-    id r = MSG2(text, "stringByReplacingOccurrencesOfString:withString:", STR("YTKACE"), STR("YouTubePro"));
-    r = MSG2(r, "stringByReplacingOccurrencesOfString:withString:", STR("itzzace"), STR("夏村洋平"));
+    id r = text;
+    for (int i = 0; kReplace[i][0]; i++) {
+        if (strstr(CSTR(r), kReplace[i][0]))
+            r = MSG2(r, "stringByReplacingOccurrencesOfString:withString:",
+                     STR(kReplace[i][0]), STR(kReplace[i][1]));
+    }
+    // Settings footer: "YTKACE <upstream> • YouTube <version> • ... iOS <x>"
+    // becomes "YouTubePro <mod version> • YouTube <real version> ...".
+    if (strstr(t, "YTKACE") && strstr(t, "iOS")) {
+        id upstream = infoValue("YTPEUpstreamVersion");
+        id mod = infoValue("YTPEModVersion");
+        if (upstream && mod && strstr(CSTR(r), CSTR(upstream)))
+            r = MSG2(r, "stringByReplacingOccurrencesOfString:withString:", upstream, mod);
+    }
     return r;
 }
 static BOOL isBadLabelText(const char *t) {
@@ -84,12 +154,17 @@ static BOOL isBadLabelText(const char *t) {
            strcmp(t, "Ko-fiで寄付") == 0 ||
            strcmp(t, "Gonerinoの開発を支援") == 0 ||
            strcmp(t, "ブロックフィルターの開発を支援") == 0 ||
-           strcmp(t, "Donate") == 0 || strcmp(t, "Donate on Ko-fi") == 0;
+           strcmp(t, "Discord") == 0 ||
+           strcmp(t, "Donate") == 0 || strcmp(t, "Donate on Ko-fi") == 0 ||
+           strcmp(t, "Support Gonerino development") == 0 ||
+           strcmp(t, "Support Block Filter development") == 0;
 }
 static void hideEnclosingCell(id view) {
     id v = view;
-    for (int i = 0; v && i < 8; i++) {
-        if (isKind(v, "UITableViewCell")) {
+    for (int i = 0; v && i < 12; i++) {
+        const char *cls = object_getClassName(v);
+        if (isKind(v, "UITableViewCell") || isKind(v, "UICollectionViewCell") ||
+            (cls && strstr(cls, "Cell"))) {
             MSG1(v, "setHidden:", (id)(NSInteger)YES);
             id content = MSG0(v, "contentView");
             if (content) MSG1(content, "setHidden:", (id)(NSInteger)YES);
@@ -97,6 +172,10 @@ static void hideEnclosingCell(id view) {
         }
         v = MSG0(v, "superview");
     }
+    MSG1(view, "setHidden:", (id)(NSInteger)YES);
+    id parent = MSG0(view, "superview");
+    if (parent && isKind(parent, "UIButton"))
+        MSG1(parent, "setHidden:", (id)(NSInteger)YES);
 }
 static void myLabelSetText(id self, SEL _cmd, id text) {
     ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigLabelSetText:"), brandFixed(text));
@@ -109,9 +188,32 @@ static void myNavSetTitle(id self, SEL _cmd, id title) {
     ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigNavSetTitle:"), brandFixed(title));
 }
 
+// ---------- external link redirection ----------
+static id redirectedURLString(id string) {
+    if (!string) return string;
+    const char *t = CSTR(string);
+    if (strstr(t, "api.github.com/repos/castdrian") ||
+        strstr(t, "ko-fi.com") || strstr(t, "discord.gg") ||
+        strstr(t, "t.me/"))
+        return STR("about:blank");
+    if (strstr(t, "github.com/") && !strstr(t, "d51youkun")) {
+        if (strstr(t, "/releases/latest"))
+            return STR("https://github.com/d51youkun/YouTubePro/releases/latest");
+        return STR("https://github.com/d51youkun/YouTubePro");
+    }
+    return string;
+}
+static id myURLWithString(id self, SEL _cmd, id string) {
+    return ((id (*)(id, SEL, id))objc_msgSend)(
+        self, S("ytpOrigURLWithString:"), redirectedURLString(string));
+}
+static id myURLWithStringRelative(id self, SEL _cmd, id string, id base) {
+    return ((id (*)(id, SEL, id, id))objc_msgSend)(
+        self, S("ytpOrigURLWithString:relativeToURL:"),
+        redirectedURLString(string), base);
+}
+
 // ---------- old backup name compatibility ----------
-// Creation/validation strings are patched to YouTubePro names at package time;
-// accept the old backup filename as well so existing backups still restore.
 static BOOL myHasPrefix(id self, SEL _cmd, id prefix) {
     const char *p = CSTR(prefix);
     if (p[0] == 'Y' && strcmp(p, "YouTubePro_") == 0) {
@@ -157,7 +259,10 @@ static void exportTap(id self, SEL _cmd, id sender) {
     id share = MSG2(MSG0(CLS("UIActivityViewController"), "alloc"),
                     "initWithActivityItems:applicationActivities:", items, NULL);
     id pop = MSG0(share, "popoverPresentationController");
-    if (pop) MSG1(pop, "setSourceView:", MSG0(gVC, "view"));
+    if (pop) {
+        MSG1(pop, "setSourceView:", MSG0(gVC, "view"));
+        if (sender) MSG1(pop, "setSourceView:", sender);
+    }
     MSG3(gVC, "presentViewController:animated:completion:", share, (id)(NSInteger)YES, NULL);
 }
 static void importTap(id self, SEL _cmd, id sender) {
@@ -192,14 +297,157 @@ static void didPick(id self, SEL _cmd, id picker, id urls) {
     showAlert("設定を読み込みました。再起動で反映されます。");
 }
 
+// ---------- swizzle helpers ----------
+static void swizzle(Class cls, const char *origSel, const char *newSel, IMP imp, const char *types) {
+    if (!cls) return;
+    Method orig = class_getInstanceMethod(cls, S(origSel));
+    if (!orig) return;
+    if (!class_addMethod(cls, S(newSel), imp, types)) return;
+    Method mine = class_getInstanceMethod(cls, S(newSel));
+    if (mine) method_exchangeImplementations(orig, mine);
+}
+static void swizzleClassMethod(Class cls, const char *origSel, const char *newSel,
+                               IMP imp, const char *types) {
+    if (!cls) return;
+    Class meta = (Class)object_getClass((id)cls);
+    Method orig = class_getClassMethod(cls, S(origSel));
+    if (!orig || !meta) return;
+    if (!class_addMethod(meta, S(newSel), imp, types)) return;
+    Method mine = class_getClassMethod(cls, S(newSel));
+    if (mine) method_exchangeImplementations(orig, mine);
+}
+static BOOL methodDefinedInClass(Class cls, const char *sel) {
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(cls, &count);
+    BOOL found = NO;
+    for (unsigned int i = 0; i < count; i++) {
+        if (strcmp(sel_getName(method_getName(methods[i])), sel) == 0) {
+            found = YES;
+            break;
+        }
+    }
+    if (methods) free(methods);
+    return found;
+}
+
 // ---------- ABOUT (developer) section removal ----------
-// YTKACERootOptionsController appends one ABOUT section (developer row +
-// device info) after the menu sections. Dropping the last section removes
-// the developer/credits entry without touching the menu sections.
+// Installed lazily: at constructor time the upstream tweak's classes may
+// not be registered yet, which silently skipped this in 1.9.0.
 static NSInteger myRootNumberOfSections(id self, SEL _cmd, id table) {
     NSInteger orig = ((NSInteger (*)(id, SEL, id))objc_msgSend)(
         self, S("ytpOrigRootNumberOfSections:"), table);
     return orig > 0 ? orig - 1 : orig;
+}
+
+// ---------- playback speed 0.25x-10x ----------
+static double myMaxRateDouble(id self, SEL _cmd) { return 10.0; }
+static float myMaxRateFloat(id self, SEL _cmd) { return 10.0f; }
+static NSInteger myMaxRateInteger(id self, SEL _cmd) { return 1000; }
+static NSUInteger myMaxRateUnsigned(id self, SEL _cmd) { return 1000; }
+
+static void installMaxRateHooks(void) {
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    const char *selectors[] = {"maximumPlaybackRate", "maxPlaybackRate", NULL};
+    for (unsigned int i = 0; i < count; i++) {
+        Class cls = classes[i];
+        const char *name = object_getClassName((id)cls);
+        if (!name) continue;
+        if (!strstr(name, "GranularVariableSpeedConfig") &&
+            !strstr(name, "PlayerHotConfig"))
+            continue;
+        for (int s = 0; selectors[s]; s++) {
+            if (!methodDefinedInClass(cls, selectors[s])) continue;
+            Method m = class_getInstanceMethod(cls, S(selectors[s]));
+            char ret[16] = {0};
+            method_getReturnType(m, ret, sizeof(ret));
+            IMP imp = NULL;
+            const char *types = NULL;
+            char origSel[64];
+            const char *prefix = "ytpOrig";
+            unsigned long pi = 0;
+            while (prefix[pi]) { origSel[pi] = prefix[pi]; pi++; }
+            const char *sel = selectors[s];
+            origSel[pi++] = (char)(sel[0] - 'a' + 'A');
+            unsigned long j = 1;
+            while (sel[j] && pi < sizeof(origSel) - 1) origSel[pi++] = sel[j++];
+            origSel[pi] = 0;
+            if (ret[0] == 'd') { imp = (IMP)myMaxRateDouble; types = "d@:"; }
+            else if (ret[0] == 'f') { imp = (IMP)myMaxRateFloat; types = "f@:"; }
+            else if (ret[0] == 'q' || ret[0] == 'l' || ret[0] == 'i' || ret[0] == 's' || ret[0] == 'c') {
+                imp = (IMP)myMaxRateInteger; types = "q@:";
+            } else if (ret[0] == 'Q' || ret[0] == 'L' || ret[0] == 'I' || ret[0] == 'S' || ret[0] == 'C') {
+                imp = (IMP)myMaxRateUnsigned; types = "Q@:";
+            }
+            if (imp) swizzle(cls, selectors[s], origSel, imp, types);
+        }
+    }
+    if (classes) free(classes);
+}
+
+static id myVarispeedInit(id self, SEL _cmd) {
+    id controller = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigVarispeedInit"));
+    if (!controller) return controller;
+    Class optionClass = objc_getClass("YTVarispeedSwitchControllerOption");
+    if (!optionClass) return controller;
+    id probe = MSG0((id)optionClass, "alloc");
+    if (!responds(probe, "initWithTitle:rate:")) return controller;
+    id titles = MSG0(CLS("NSMutableDictionary"), "dictionary");
+    id existing = MSG1(controller, "valueForKey:", STR("_options"));
+    if (isKind(existing, "NSArray")) {
+        NSUInteger n = ((NSUInteger (*)(id, SEL))objc_msgSend)(existing, S("count"));
+        for (NSUInteger i = 0; i < n; i++) {
+            id option = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+                existing, S("objectAtIndex:"), i);
+            if (!responds(option, "rate")) continue;
+            float rate = ((float (*)(id, SEL))objc_msgSend)(option, S("rate"));
+            id title = responds(option, "title") ? MSG0(option, "title") : NULL;
+            if (title) {
+                id key = ((id (*)(id, SEL, double))objc_msgSend)(
+                    CLS("NSNumber"), S("numberWithDouble:"), (double)rate);
+                MSG2(titles, "setObject:forKey:", title, key);
+            }
+        }
+    }
+    static const float rates[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f,
+                                  1.75f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f,
+                                  4.5f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f};
+    id options = MSG0(CLS("NSMutableArray"), "array");
+    for (unsigned long i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+        id key = ((id (*)(id, SEL, double))objc_msgSend)(
+            CLS("NSNumber"), S("numberWithDouble:"), (double)rates[i]);
+        id title = MSG1(titles, "objectForKey:", key);
+        if (!title) {
+            title = ((id (*)(id, SEL, id, double))objc_msgSend)(
+                CLS("NSString"), S("stringWithFormat:"), STR("%gx"), (double)rates[i]);
+        }
+        id option = ((id (*)(id, SEL, id, float))objc_msgSend)(
+            MSG0((id)optionClass, "alloc"), S("initWithTitle:rate:"),
+            title, rates[i]);
+        if (option) MSG1(options, "addObject:", option);
+    }
+    NSUInteger built = ((NSUInteger (*)(id, SEL))objc_msgSend)(options, S("count"));
+    if (built > 0)
+        MSG2(controller, "setValue:forKey:", MSG0(options, "copy"), STR("_options"));
+    return controller;
+}
+
+// ---------- late hook installation ----------
+static BOOL gLateHooksInstalled = NO;
+static void installLateHooks(void) {
+    if (gLateHooksInstalled) return;
+    gLateHooksInstalled = YES;
+    Class root = objc_getClass("YTKACERootOptionsController");
+    if (root) {
+        swizzle(root, "numberOfSectionsInTableView:", "ytpOrigRootNumberOfSections:",
+                (IMP)myRootNumberOfSections, "q@:@");
+    }
+    Class varispeed = objc_getClass("YTVarispeedSwitchControllerImpl");
+    if (varispeed) {
+        swizzle(varispeed, "init", "ytpOrigVarispeedInit",
+                (IMP)myVarispeedInit, "@@:");
+    }
+    installMaxRateHooks();
 }
 
 // ---------- settings buttons / welcome link hiding ----------
@@ -219,24 +467,34 @@ static void hideWelcomeLinks(id view, int depth) {
         hideWelcomeLinks(sub, depth + 1);
     }
 }
-static id makeHeaderButton(const char *title, SEL action, double x, double width) {
+static id makeFloatingButton(const char *title, SEL action, double x, double y) {
     id btn = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
         CLS("UIButton"), S("buttonWithType:"), (NSInteger)1); // System
-    YTPRect frame = {x, 10, 78, 36};
+    YTPRect frame = {x, y, 86, 40};
     ((void (*)(id, SEL, YTPRect))objc_msgSend)(btn, S("setFrame:"), frame);
     ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(btn, S("setTitle:forState:"), STR(title), (NSInteger)0);
     id font = ((id (*)(id, SEL, double, double))objc_msgSend)(
-        CLS("UIFont"), S("systemFontOfSize:weight:"), 14.0, 0.3);
+        CLS("UIFont"), S("systemFontOfSize:weight:"), 15.0, 0.3);
     id label = MSG0(btn, "titleLabel");
     if (label && font) MSG1(label, "setFont:", font);
+    id white = MSG0(CLS("UIColor"), "whiteColor");
+    ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(btn, S("setTitleColor:forState:"), white, (NSInteger)0);
+    id bg = ((id (*)(id, SEL, double, double))objc_msgSend)(
+        CLS("UIColor"), S("colorWithWhite:alpha:"), 0.22, 0.92);
+    MSG1(btn, "setBackgroundColor:", bg);
+    id layer = MSG0(btn, "layer");
+    if (layer) {
+        ((void (*)(id, SEL, double))objc_msgSend)(layer, S("setCornerRadius:"), 20.0);
+        MSG1(layer, "setMasksToBounds:", (id)(NSInteger)YES);
+    }
     ((void (*)(id, SEL, id, SEL, NSUInteger))objc_msgSend)(
         btn, S("addTarget:action:forControlEvents:"), gHandler, action, (NSUInteger)(1 << 6));
-    MSG1(btn, "setTag:", (id)(NSInteger)0x59545031);
-    (void)width;
+    MSG1(btn, "setAutoresizingMask:", (id)(NSInteger)(1 | 8));
     return btn;
 }
 static void myViewDidAppear(id self, SEL _cmd, BOOL animated) {
     ((void (*)(id, SEL, BOOL))objc_msgSend)(self, S("ytpOrigViewDidAppear:"), animated);
+    installLateHooks();
     const char *cls = object_getClassName(self);
     if (strcmp(cls, "YTKACEWelcomeController") == 0) {
         hideWelcomeLinks(MSG0(self, "view"), 0);
@@ -246,36 +504,26 @@ static void myViewDidAppear(id self, SEL _cmd, BOOL animated) {
     gVC = self;
     id view = MSG0(self, "view");
     if (!view) return;
+    id table = responds(self, "tableView") ? MSG0(self, "tableView") : NULL;
+    if (table) MSG0(table, "reloadData");
     id existing = ((id (*)(id, SEL, NSInteger))objc_msgSend)(view, S("viewWithTag:"), (NSInteger)0x59545031);
-    if (existing) return;
+    if (existing) {
+        MSG1(view, "bringSubviewToFront:", existing);
+        id second = ((id (*)(id, SEL, NSInteger))objc_msgSend)(view, S("viewWithTag:"), (NSInteger)0x59545032);
+        if (second) MSG1(view, "bringSubviewToFront:", second);
+        return;
+    }
     YTPRect bounds = ((YTPRect (*)(id, SEL))objc_msgSend)(view, S("bounds"));
     double w = bounds.w > 0 ? bounds.w : 390;
-    MSG1(view, "addSubview:", makeHeaderButton("書き出し", S("ytpExport:"), 54, w));
-    MSG1(view, "addSubview:", makeHeaderButton("読み込み", S("ytpImport:"), w - 132, w));
-}
-
-// ---------- real YouTube version declaration ----------
-// Info.plist carries the YouTubePro version (1.8.0) so installers/sources
-// show it, but the app and tweak must still see the real YouTube version
-// for compatibility checks and server declaration.
-static id myObjectForInfoKey(id self, SEL _cmd, id key) {
-    const char *k = CSTR(key);
-    if (strcmp(k, "CFBundleShortVersionString") == 0 || strcmp(k, "CFBundleVersion") == 0) {
-        id real = ((id (*)(id, SEL, id))objc_msgSend)(
-            self, S("ytpOrigObjectForInfoKey:"), STR("YTPEBaseVersion"));
-        if (real) return real;
-    }
-    return ((id (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigObjectForInfoKey:"), key);
-}
-
-// ---------- swizzle helper ----------
-static void swizzle(Class cls, const char *origSel, const char *newSel, IMP imp, const char *types) {
-    if (!cls) return;
-    Method orig = class_getInstanceMethod(cls, S(origSel));
-    if (!orig) return;
-    class_addMethod(cls, S(newSel), imp, types);
-    Method mine = class_getInstanceMethod(cls, S(newSel));
-    if (mine) method_exchangeImplementations(orig, mine);
+    double h = bounds.h > 0 ? bounds.h : 700;
+    id exportBtn = makeFloatingButton("書き出し", S("ytpExport:"), w - 196, h - 150);
+    MSG1(exportBtn, "setTag:", (id)(NSInteger)0x59545031);
+    id importBtn = makeFloatingButton("読み込み", S("ytpImport:"), w - 102, h - 150);
+    MSG1(importBtn, "setTag:", (id)(NSInteger)0x59545032);
+    MSG1(view, "addSubview:", exportBtn);
+    MSG1(view, "addSubview:", importBtn);
+    MSG1(view, "bringSubviewToFront:", exportBtn);
+    MSG1(view, "bringSubviewToFront:", importBtn);
 }
 
 __attribute__((constructor))
@@ -302,18 +550,39 @@ static void init(void) {
             (IMP)myIsEqualToString, "c@:@");
     swizzle(objc_getClass("NSBundle"), "objectForInfoDictionaryKey:", "ytpOrigObjectForInfoKey:",
             (IMP)myObjectForInfoKey, "@@:@");
+    swizzle(objc_getClass("NSBundle"), "infoDictionary", "ytpOrigInfoDictionary",
+            (IMP)myInfoDictionary, "@@:");
+    swizzleClassMethod(objc_getClass("NSURL"), "URLWithString:", "ytpOrigURLWithString:",
+                       (IMP)myURLWithString, "@@:@");
+    swizzleClassMethod(objc_getClass("NSURL"), "URLWithString:relativeToURL:",
+                       "ytpOrigURLWithString:relativeToURL:",
+                       (IMP)myURLWithStringRelative, "@@:@@");
 
-    Class root = objc_getClass("YTKACERootOptionsController");
-    if (root) {
-        swizzle(root, "numberOfSectionsInTableView:", "ytpOrigRootNumberOfSections:",
-                (IMP)myRootNumberOfSections, "q@:@");
-    }
-    // Do not prompt for upstream updates inside YouTubePro; updates are
-    // delivered through the YouTubePro release/source instead.
     id d = defaults();
     if (d) {
         id key = STR("YTKACE.Preference.App.UpdateAlerts");
         if (!MSG1(d, "objectForKey:", key))
             MSG2(d, "setObject:forKey:", MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)NO), key);
+        // One-time safety seed (1.9.1): bundled extra tweaks start OFF so
+        // their filtering / A/B-flag changes cannot break the home feed
+        // or playback. The user can turn each one on in settings; this
+        // seed never runs again after the marker is set.
+        id marker = STR("YTP.Seeded191");
+        if (!MSG1(d, "objectForKey:", marker)) {
+            const char *offKeys[] = {
+                "EnabledYTABC",
+                "DEMC_enabled",
+                "GonerinoEnabled",
+                "GonerinoCheckForUpdates",
+                "fixCasting_enabled",
+                NULL
+            };
+            id no = MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)NO);
+            for (int i = 0; offKeys[i]; i++)
+                MSG2(d, "setObject:forKey:", no, STR(offKeys[i]));
+            MSG2(d, "setObject:forKey:",
+                 MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)YES), marker);
+            MSG0(d, "synchronize");
+        }
     }
 }
