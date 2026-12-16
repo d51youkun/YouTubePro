@@ -53,7 +53,7 @@ jobs:
           rel = json.loads(latest.stdout)
           tag = rel['tagName'].lstrip('v')
           parts = [int(x) for x in tag.split('.')]
-          if parts < [1, 8, 0]:
+          if parts < [1, 9, 0]:
               print(f'latest release {tag} predates the new base; skip')
               open(os.environ['GITHUB_OUTPUT'], 'a').write('build=false\n')
               sys.exit(0)
@@ -72,15 +72,15 @@ jobs:
           print(f'building YouTubePro {version} from base v{tag}, upstream {upstream}')
           PY
 
-      - name: Download upstream deb and base IPA
+      - name: Download upstream IPA and previous release IPA
         if: steps.decide.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL -A 'Sileo/2.5' -o upstream.deb '${{ steps.upstream.outputs.url }}'
-          echo '${{ steps.upstream.outputs.sha256 }}  upstream.deb' | shasum -a 256 -c -
-          gh release download '${{ steps.decide.outputs.base_tag }}' --pattern '*.ipa' --output base.ipa
-          ls -lh upstream.deb base.ipa
+          curl -fsSL -o upstream.ipa '${{ steps.upstream.outputs.url }}'
+          test "$(stat -f%z upstream.ipa)" = '${{ steps.upstream.outputs.size }}'
+          gh release download '${{ steps.decide.outputs.base_tag }}' --pattern '*.ipa' --output extras.ipa
+          ls -lh upstream.ipa extras.ipa
 
       - name: Compile add-on dylib
         if: steps.decide.outputs.build == 'true'
@@ -94,11 +94,11 @@ jobs:
       - name: Build IPA
         if: steps.decide.outputs.build == 'true'
         run: |
-          YT_VER=$(python3 -c "import json;print(json.load(open('upstream-state.json'))['youtube_version'])")
+          YT_VER='${{ steps.upstream.outputs.youtube_version }}'
           echo "YT_VER=$YT_VER" >> "$GITHUB_ENV"
           python3 tools/build_youtubepro.py \
-            --base-ipa base.ipa \
-            --deb upstream.deb \
+            --base-ipa upstream.ipa \
+            --extras-from extras.ipa \
             --addon-dylib YouTubeProAddOn.dylib \
             --version '${{ steps.decide.outputs.version }}' \
             --out "YouTubePro_${YT_VER}_${{ steps.decide.outputs.version }}.ipa" \
@@ -112,10 +112,11 @@ jobs:
           cat > release-notes.md <<EOF
           YouTubePro ${{ steps.decide.outputs.version }}（YouTube ${YT_VER}）
 
-          - 設定・ダウンロードマネージャー・拡張機能は日本語表示です
-          - ダウンロードマネージャーで動画・音声・ショートを保存できます
-          - 設定画面右上の「書き出し」「読み込み」で設定ファイル（YouTubePro.plist）を保存・復元できます
-          - 利用にはライセンス認証が必要です。各自のライセンスキーとメールアドレスで認証してください
+          - 日本語向け版です。設定・ダウンロード・拡張機能は日本語表示です
+          - 無料で利用できます。ライセンス認証はありません
+          - ダウンロードで動画・音声・ショート・プレイリストを保存できます
+          - 設定画面上部の「書き出し」「読み込み」で設定ファイル（YouTubePro.plist）を保存・復元できます
+          - 土台はMITライセンスのオープンソースです（LICENSE / THIRD_PARTY_NOTICES.md 参照）
 
           <!-- upstream-version: ${{ steps.upstream.outputs.version }} -->
           EOF
@@ -132,6 +133,7 @@ jobs:
           state = json.load(open('upstream-state.json'))
           state['upstream_version'] = '${{ steps.upstream.outputs.version }}'
           state['youtubepro_version'] = '${{ steps.decide.outputs.version }}'
+          state['youtube_version'] = '${{ steps.upstream.outputs.youtube_version }}'
           json.dump(state, open('upstream-state.json', 'w'), indent=2)
           open('upstream-state.json', 'a').write('\n')
           PY
