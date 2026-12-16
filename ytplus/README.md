@@ -1,3 +1,0 @@
-# YTPlus
-
-YouTubePro tweak source.

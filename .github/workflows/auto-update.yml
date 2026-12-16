@@ -1,0 +1,143 @@
+name: Auto update YouTubePro
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '上流の版が同じでも再ビルドする'
+        type: boolean
+        default: false
+      version:
+        description: 'YouTubeProバージョン（空なら最新タグ+0.0.1）'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: youtubepro-auto-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream version
+        id: upstream
+        run: python3 tools/check_upstream.py
+
+      - name: Decide whether to build
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_VERSION: ${{ steps.upstream.outputs.version }}
+          FORCE: ${{ inputs.force }}
+          VERSION_OVERRIDE: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          state = json.load(open('upstream-state.json'))
+          force = os.environ.get('FORCE') == 'true'
+          upstream = os.environ['UPSTREAM_VERSION']
+          latest = subprocess.run(['gh', 'release', 'view', '--json', 'tagName,body'],
+                                  capture_output=True, text=True)
+          if latest.returncode != 0:
+              print('no release yet; skip')
+              open(os.environ['GITHUB_OUTPUT'], 'a').write('build=false\n')
+              sys.exit(0)
+          rel = json.loads(latest.stdout)
+          tag = rel['tagName'].lstrip('v')
+          parts = [int(x) for x in tag.split('.')]
+          if parts < [1, 8, 0]:
+              print(f'latest release {tag} predates the new base; skip')
+              open(os.environ['GITHUB_OUTPUT'], 'a').write('build=false\n')
+              sys.exit(0)
+          marker = f'upstream-version: {upstream}'
+          if not force and (state.get('upstream_version') == upstream or marker in rel.get('body', '')):
+              print(f'upstream {upstream} already processed; skip')
+              open(os.environ['GITHUB_OUTPUT'], 'a').write('build=false\n')
+              sys.exit(0)
+          nxt = parts[:]
+          nxt[2] += 1
+          version = os.environ.get('VERSION_OVERRIDE') or '.'.join(map(str, nxt))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write('build=true\n')
+              f.write(f'version={version}\n')
+              f.write(f'base_tag=v{tag}\n')
+          print(f'building YouTubePro {version} from base v{tag}, upstream {upstream}')
+          PY
+
+      - name: Download upstream deb and base IPA
+        if: steps.decide.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -A 'Sileo/2.5' -o upstream.deb '${{ steps.upstream.outputs.url }}'
+          echo '${{ steps.upstream.outputs.sha256 }}  upstream.deb' | shasum -a 256 -c -
+          gh release download '${{ steps.decide.outputs.base_tag }}' --pattern '*.ipa' --output base.ipa
+          ls -lh upstream.deb base.ipa
+
+      - name: Compile add-on dylib
+        if: steps.decide.outputs.build == 'true'
+        run: |
+          clang -arch arm64 -miphoneos-version-min=15.0 -dynamiclib -O2 \
+            -install_name @rpath/YouTubeProAddOn.dylib \
+            -o YouTubeProAddOn.dylib src/YouTubeProAddOn.c \
+            -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -framework Foundation -framework UIKit
+
+      - name: Build IPA
+        if: steps.decide.outputs.build == 'true'
+        run: |
+          YT_VER=$(python3 -c "import json;print(json.load(open('upstream-state.json'))['youtube_version'])")
+          echo "YT_VER=$YT_VER" >> "$GITHUB_ENV"
+          python3 tools/build_youtubepro.py \
+            --base-ipa base.ipa \
+            --deb upstream.deb \
+            --addon-dylib YouTubeProAddOn.dylib \
+            --version '${{ steps.decide.outputs.version }}' \
+            --out "YouTubePro_${YT_VER}_${{ steps.decide.outputs.version }}.ipa" \
+            | tee build-report.json
+
+      - name: Create release
+        if: steps.decide.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > release-notes.md <<EOF
+          YouTubePro ${{ steps.decide.outputs.version }}（YouTube ${YT_VER}）
+
+          - 設定・ダウンロードマネージャー・拡張機能は日本語表示です
+          - ダウンロードマネージャーで動画・音声・ショートを保存できます
+          - 設定画面右上の「書き出し」「読み込み」で設定ファイル（YouTubePro.plist）を保存・復元できます
+          - 利用にはライセンス認証が必要です。各自のライセンスキーとメールアドレスで認証してください
+
+          <!-- upstream-version: ${{ steps.upstream.outputs.version }} -->
+          EOF
+          gh release create 'v${{ steps.decide.outputs.version }}' \
+            "YouTubePro_${YT_VER}_${{ steps.decide.outputs.version }}.ipa" \
+            --title 'YouTubePro ${{ steps.decide.outputs.version }}' \
+            --notes-file release-notes.md
+
+      - name: Update state file
+        if: steps.decide.outputs.build == 'true'
+        run: |
+          python3 - <<'PY'
+          import json
+          state = json.load(open('upstream-state.json'))
+          state['upstream_version'] = '${{ steps.upstream.outputs.version }}'
+          state['youtubepro_version'] = '${{ steps.decide.outputs.version }}'
+          json.dump(state, open('upstream-state.json', 'w'), indent=2)
+          open('upstream-state.json', 'a').write('\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add upstream-state.json
+          git commit -m 'Update upstream state to ${{ steps.upstream.outputs.version }}' || exit 0
+          git pull --rebase origin main
+          git push origin main

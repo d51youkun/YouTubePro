@@ -1,0 +1,79 @@
+name: Publish YouTubePro release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'YouTubeProバージョン（例: 1.8.0）'
+        type: string
+        required: true
+      ipa_url:
+        description: 'IPAのダウンロードURL'
+        type: string
+        required: true
+      sha256:
+        description: 'IPAのSHA256'
+        type: string
+        required: true
+      youtube_version:
+        description: '土台YouTubeバージョン'
+        type: string
+        default: '21.50.4'
+      upstream_version:
+        description: '上流tweakバージョン'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and verify IPA
+        run: |
+          curl -fsSL -o "YouTubePro_${{ inputs.youtube_version }}_${{ inputs.version }}.ipa" '${{ inputs.ipa_url }}'
+          echo '${{ inputs.sha256 }}  YouTubePro_${{ inputs.youtube_version }}_${{ inputs.version }}.ipa' | sha256sum -c -
+          ls -lh *.ipa
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > release-notes.md <<EOF
+          YouTubePro ${{ inputs.version }}（YouTube ${{ inputs.youtube_version }}）
+
+          - 設定・ダウンロードマネージャー・拡張機能は日本語表示です
+          - ダウンロードマネージャーで動画・音声・ショートを保存できます
+          - 設定画面右上の「書き出し」「読み込み」で設定ファイル（YouTubePro.plist）を保存・復元できます
+          - 利用にはライセンス認証が必要です。各自のライセンスキーとメールアドレスで認証してください
+
+          <!-- upstream-version: ${{ inputs.upstream_version }} -->
+          EOF
+          gh release create 'v${{ inputs.version }}' \
+            "YouTubePro_${{ inputs.youtube_version }}_${{ inputs.version }}.ipa" \
+            --title 'YouTubePro ${{ inputs.version }}' \
+            --notes-file release-notes.md
+
+      - name: Update state file
+        if: inputs.upstream_version != ''
+        run: |
+          python3 - <<'PY'
+          import json
+          state = {
+              'upstream_version': '${{ inputs.upstream_version }}',
+              'youtubepro_version': '${{ inputs.version }}',
+              'youtube_version': '${{ inputs.youtube_version }}',
+          }
+          json.dump(state, open('upstream-state.json', 'w'), indent=2)
+          open('upstream-state.json', 'a').write('\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add upstream-state.json
+          git commit -m 'Update upstream state to ${{ inputs.upstream_version }}' || exit 0
+          git pull --rebase origin main
+          git push origin main
