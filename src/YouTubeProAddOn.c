@@ -157,7 +157,8 @@ static id brandFixed(id text) {
 }
 static BOOL isBadLabelText(const char *t) {
     if (!t || !t[0]) return NO;
-    return strcmp(t, "itzzace") == 0 || strcmp(t, "寄付") == 0 ||
+    return strcmp(t, "itzzace") == 0 || strcmp(t, "夏村洋平") == 0 ||
+           strcmp(t, "寄付") == 0 ||
            strcmp(t, "Ko-fiで寄付") == 0 ||
            strcmp(t, "Gonerinoの開発を支援") == 0 ||
            strcmp(t, "ブロックフィルターの開発を支援") == 0 ||
@@ -192,7 +193,16 @@ static BOOL isPremiumPromoText(const char *t) {
            strcmp(t, "Purchases and memberships") == 0;
 }
 static void myLabelSetText(id self, SEL _cmd, id text) {
-    ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigLabelSetText:"), brandFixed(text));
+    id fixed = brandFixed(text);
+    ((void (*)(id, SEL, id))objc_msgSend)(self, S("ytpOrigLabelSetText:"), fixed);
+    // The settings sidebar heading slot is sized for the shorter
+    // upstream name and truncates "YouTubePro" to "Yo...Pro"; let the
+    // label shrink its font to fit instead.
+    if (strcmp(CSTR(fixed), "YouTubePro") == 0) {
+        MSG1(self, "setAdjustsFontSizeToFitWidth:", (id)(NSInteger)YES);
+        ((void (*)(id, SEL, double))objc_msgSend)(
+            self, S("setMinimumScaleFactor:"), 0.6);
+    }
     if (isBadLabelText(CSTR(text)) || isPremiumPromoText(CSTR(text)))
         hideEnclosingCell(self);
 }
@@ -645,6 +655,70 @@ static void installDownloadFormatHook(void) {
                        "ytpOrigStreamOptions:", (IMP)myStreamOptions, "@@:@");
 }
 
+// ---------- native settings items: brand + developer row ----------
+// The settings screen in the sidebar layout is YouTube's own settings
+// UI, populated through YTSettingsSectionItem factory methods by the
+// upstream tweak. Its footer ("YTKACE 1.2.2 • YouTube 21.50.4 • ...")
+// and developer row ("夏村洋平 / 開発者") never pass through
+// UILabel setText: in a form the label hook can fix, so both are
+// handled at item creation: titles/descriptions are brand-fixed, and
+// the developer item is dropped entirely (the factory returning nil
+// is already handled by the caller). The export/import buttons are
+// our own floating buttons and are unaffected.
+static BOOL isDeveloperItem(id title, id description) {
+    const char *t = CSTR(title);
+    const char *d = CSTR(description);
+    BOOL nameMatch = strcmp(t, "itzzace") == 0 || strcmp(t, "夏村洋平") == 0;
+    BOOL descMatch = strcmp(d, "Developer") == 0 || strcmp(d, "開発者") == 0;
+    return nameMatch && descMatch;
+}
+static id mySectionItemPlain(id self, SEL _cmd, id title, id identifier,
+                             id detailBlock, id selectBlock) {
+    if (isDeveloperItem(title, NULL)) return NULL;
+    return ((id (*)(id, SEL, id, id, id, id))objc_msgSend)(
+        self, S("ytpOrigSectionItemPlain:accessibilityIdentifier:detailTextBlock:selectBlock:"),
+        brandFixed(title), identifier, detailBlock, selectBlock);
+}
+static id mySectionItemDescribed(id self, SEL _cmd, id title, id description,
+                                 id identifier, id detailBlock, id selectBlock) {
+    if (isDeveloperItem(title, description)) return NULL;
+    return ((id (*)(id, SEL, id, id, id, id, id))objc_msgSend)(
+        self, S("ytpOrigSectionItemDescribed:titleDescription:accessibilityIdentifier:detailTextBlock:selectBlock:"),
+        brandFixed(title), brandFixed(description), identifier,
+        detailBlock, selectBlock);
+}
+static id myGroupTitle(id self, SEL _cmd, NSUInteger type) {
+    id title = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+        self, S("ytpOrigGroupTitle:"), type);
+    return brandFixed(title);
+}
+static id myDeviceInfoText(id self, SEL _cmd) {
+    id text = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigDeviceInfoText"));
+    return brandFixed(text);
+}
+static void installNativeSettingsHooks(void) {
+    Class item = objc_getClass("YTSettingsSectionItem");
+    if (item && !responds((id)item,
+            "ytpOrigSectionItemPlain:accessibilityIdentifier:detailTextBlock:selectBlock:")) {
+        swizzleClassMethod(item,
+            "itemWithTitle:accessibilityIdentifier:detailTextBlock:selectBlock:",
+            "ytpOrigSectionItemPlain:accessibilityIdentifier:detailTextBlock:selectBlock:",
+            (IMP)mySectionItemPlain, "@@:@@@");
+        swizzleClassMethod(item,
+            "itemWithTitle:titleDescription:accessibilityIdentifier:detailTextBlock:selectBlock:",
+            "ytpOrigSectionItemDescribed:titleDescription:accessibilityIdentifier:detailTextBlock:selectBlock:",
+            (IMP)mySectionItemDescribed, "@@:@@@@");
+    }
+    Class group = objc_getClass("YTSettingsGroupData");
+    if (group && !responds(group, "ytpOrigGroupTitle:"))
+        swizzle(group, "titleForSettingGroupType:", "ytpOrigGroupTitle:",
+                (IMP)myGroupTitle, "@@:Q");
+    Class root = objc_getClass("YTKACERootOptionsController");
+    if (root && !responds(root, "ytpOrigDeviceInfoText"))
+        swizzle(root, "deviceInformationText", "ytpOrigDeviceInfoText",
+                (IMP)myDeviceInfoText, "@@:");
+}
+
 // ---------- late hook installation ----------
 static BOOL gLateHooksInstalled = NO;
 static void installLateHooks(void) {
@@ -663,6 +737,7 @@ static void installLateHooks(void) {
     installMaxRateHooks();
     installSpeedPresetHooks();
     installDownloadFormatHook();
+    installNativeSettingsHooks();
 }
 
 // ---------- settings buttons / welcome link hiding ----------
@@ -808,6 +883,7 @@ static void init(void) {
     // The upstream dylib may already be loaded; if not, the late-hook
     // pass on first viewDidAppear installs this instead.
     installDownloadFormatHook();
+    installNativeSettingsHooks();
 
     id d = defaults();
     if (d) {
