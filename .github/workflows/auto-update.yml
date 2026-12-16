@@ -29,6 +29,8 @@ jobs:
 
       - name: Check upstream version
         id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 tools/check_upstream.py
 
       - name: Decide whether to build
