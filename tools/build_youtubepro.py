@@ -346,6 +346,10 @@ def main():
                          and b'YTKACE.Preference.Downloads.SaveLocation' in addon
                          and b'YTKACE.Preference.Shorts.RemixHidden' in addon
                          and b'YTKACE.Preference.Ads.PremiumPromosHidden' in addon,
+        'addon_photos_format_filter': b'YTKACEStreamResolver' in addon
+                                      and b'optionsFromPlayerResponse:' in addon
+                                      and b'av01' in addon
+                                      and b'opus' in addon,
         'photo_add_usage_description': bool(
             info.get('NSPhotoLibraryAddUsageDescription')),
         'upstream_version_recorded': info.get('YTPEUpstreamVersion'),
