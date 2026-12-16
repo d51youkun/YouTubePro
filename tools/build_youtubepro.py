@@ -44,6 +44,10 @@ JA_FIXES = {
     'Retro TV': 'レトロTV',
     'TV Streams': 'TVストリーム',
     'Icon': 'アイコン',
+    # Settings footer format; the version argument is rewritten to the
+    # YouTubePro version at runtime by the add-on.
+    'YTKACE %@  •  YouTube %@\n%@\n%@  •  iOS %@':
+        'YouTubePro %@  •  YouTube %@\n%@\n%@  •  iOS %@',
 }
 
 
@@ -346,6 +350,8 @@ def main():
                          and b'YTKACE.Preference.Downloads.SaveLocation' in addon
                          and b'YTKACE.Preference.Shorts.RemixHidden' in addon
                          and b'YTKACE.Preference.Ads.PremiumPromosHidden' in addon,
+        'addon_native_settings_brand': b'YTSettingsSectionItem' in addon
+                                       and b'itemWithTitle:titleDescription:' in addon,
         'addon_photos_format_filter': b'YTKACEStreamResolver' in addon
                                       and b'optionsFromPlayerResponse:' in addon
                                       and b'av01' in addon
