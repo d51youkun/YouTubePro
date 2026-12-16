@@ -338,6 +338,16 @@ def main():
         'addon_github_redirect': b'github.com/d51youkun/YouTubePro' in addon,
         'addon_speed_10x': b'YTVarispeedSwitchControllerImpl' in addon
                            and b'maximumPlaybackRate' in addon,
+        'addon_speed_presets': b'defaultPlaybackRateChipLabelsArray' in addon
+                               and b'defaultPlaybackRateOptionsArray' in addon,
+        'addon_dynamic_island_hold': b'MPNowPlayingInfoCenter' in addon
+                                     and b'setNowPlayingInfo:' in addon,
+        'addon_seed192': b'YTP.Seeded192' in addon
+                         and b'YTKACE.Preference.Downloads.SaveLocation' in addon
+                         and b'YTKACE.Preference.Shorts.RemixHidden' in addon
+                         and b'YTKACE.Preference.Ads.PremiumPromosHidden' in addon,
+        'photo_add_usage_description': bool(
+            info.get('NSPhotoLibraryAddUsageDescription')),
         'upstream_version_recorded': info.get('YTPEUpstreamVersion'),
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
