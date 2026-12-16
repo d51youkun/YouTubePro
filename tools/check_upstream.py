@@ -1,37 +1,41 @@
 #!/usr/bin/env python3
-"""Check the upstream tweak repository for the latest arm64 deb.
+"""Check the upstream repository for the latest release IPA.
 
+Upstream: itzzace/ytkace (MIT, free). Picks the newest release asset that
+matches YTKACE_<ver>_YouTube_<ytver>.ipa (the non-iOS16 build).
 Prints JSON and, when GITHUB_OUTPUT is set, writes step outputs.
-The upstream identifier lives only in this file / workflow internals.
 """
-import json, os, sys, urllib.request
+import json, os, re, sys, urllib.request
 
-PACKAGES_URL = 'https://repo.ikghd.me/Packages'
-PACKAGE = 'me.ikghd.ytkplus'
-ARCH = 'iphoneos-arm64'
+API = 'https://api.github.com/repos/itzzace/ytkace/releases/latest'
 
 
 def main():
-    req = urllib.request.Request(PACKAGES_URL, headers={'User-Agent': 'Sileo/2.5'})
-    text = urllib.request.urlopen(req, timeout=60).read().decode('utf-8', 'replace')
+    req = urllib.request.Request(API, headers={
+        'User-Agent': 'YouTubePro-auto-update',
+        'Accept': 'application/vnd.github+json',
+    })
+    token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
+    if token:
+        req.add_header('Authorization', f'Bearer {token}')
+    rel = json.load(urllib.request.urlopen(req, timeout=60))
+    tag = rel['tag_name'].lstrip('v')
     best = None
-    for stanza in text.split('\n\n'):
-        fields = {}
-        for line in stanza.splitlines():
-            if ': ' in line:
-                k, v = line.split(': ', 1)
-                fields[k.strip()] = v.strip()
-        if fields.get('Package') == PACKAGE and fields.get('Architecture') == ARCH:
-            best = fields
+    for asset in rel.get('assets', []):
+        m = re.fullmatch(r'YTKACE_([\d.]+)_YouTube_([\d.]+)\.ipa', asset['name'])
+        if m:
+            best = (asset, m.group(1), m.group(2))
     if not best:
-        print('upstream package not found', file=sys.stderr)
+        print('upstream IPA asset not found', file=sys.stderr)
         sys.exit(1)
+    asset, version, yt_version = best
     result = {
-        'version': best['Version'],
-        'filename': best['Filename'].lstrip('./'),
-        'sha256': best.get('SHA256', ''),
-        'size': best.get('Size', ''),
-        'url': 'https://repo.ikghd.me/' + best['Filename'].lstrip('./'),
+        'version': version,
+        'tag': rel['tag_name'],
+        'youtube_version': yt_version,
+        'filename': asset['name'],
+        'size': str(asset['size']),
+        'url': asset['browser_download_url'],
     }
     print(json.dumps(result))
     out = os.environ.get('GITHUB_OUTPUT')
