@@ -47,6 +47,75 @@ JA_FIXES = {
 }
 
 
+# Extra-tweak bundle localization fixes (binary-plist .strings).
+# Japanese display names, upstream/internal names removed from visible
+# text, donate/support section labels blanked (rows are hidden at runtime
+# by the add-on; GitHub rows stay and are redirected to YouTubePro).
+EXTRA_BUNDLE_FIXES = {
+    'Gonerino.bundle': {
+        'ja': [
+            ('Gonerino（ブロック）', 'ブロックフィルター'),
+            ('Gonerinoを有効にする', 'ブロックフィルターを有効にする'),
+            ('Gonerinoボタンを表示', 'ブロックフィルターボタンを表示'),
+            ('起動時にGonerinoのアップデートを確認', '起動時にアップデートを確認'),
+            ('Gonerinoの開発を支援', 'ブロックフィルターの開発を支援'),
+            ('フィルタリング、ブロックリスト、読み込み／書き出し、サポートの管理',
+             'フィルタリング、ブロックリスト、読み込み／書き出しの管理'),
+        ],
+        '*': [
+            ('Gonerino', 'Block Filter'),
+        ],
+        'blank_keys': ['Support', 'Discord'],
+    },
+    'YTABC.bundle': {
+        'ja': [
+            ('GitHub上のYTABConfigメガスレッドを開きます。各フラグの有効/無効の効果について共有および議論できます。',
+             'GitHub上のA/Bテスト設定ページを開きます。各フラグの有効/無効の効果について共有および議論できます。'),
+            ('A/B設定を表示するには有効にします', 'A/Bテスト設定を表示するには有効にします'),
+        ],
+        '*': [
+            ('YTABConfig', 'A/B settings'),
+        ],
+        'blank_keys': [],
+    },
+    'YTWKS.bundle': {'ja': [], '*': [('YTweaks', 'Extra Tweaks')], 'blank_keys': []},
+    'DontEatMyContent.bundle': {
+        'ja': [], '*': [('DontEatMyContent', 'Content Keeper')], 'blank_keys': []},
+    'YouGroupSettings.bundle': {'ja': [], '*': [], 'blank_keys': []},
+}
+
+
+def patch_extra_bundle_strings(data, bundle, lang):
+    """Patch a binary-plist Localizable.strings from an extra bundle."""
+    fixes = EXTRA_BUNDLE_FIXES.get(bundle)
+    if not fixes:
+        return data, 0
+    try:
+        table = plistlib.loads(data)
+    except Exception:
+        return data, 0
+    if not isinstance(table, dict):
+        return data, 0
+    changed = 0
+    for key, value in list(table.items()):
+        if not isinstance(value, str):
+            continue
+        new = value
+        for old, repl in fixes.get(lang, []):
+            new = new.replace(old, repl)
+        if lang != 'ja':
+            for old, repl in fixes.get('*', []):
+                new = new.replace(old, repl)
+        if key in fixes.get('blank_keys', []):
+            new = ''
+        if new != value:
+            table[key] = new
+            changed += 1
+    if not changed:
+        return data, 0
+    return plistlib.dumps(table, fmt=plistlib.FMT_BINARY), changed
+
+
 def parse_strings(data):
     """Parse old-style .strings text into ordered (key, value) pairs."""
     text = data.decode('utf-8')
@@ -126,6 +195,8 @@ def main():
                     help='previous YouTubePro IPA carrying extras + substrate')
     ap.add_argument('--addon-dylib', required=True)
     ap.add_argument('--version', required=True)
+    ap.add_argument('--upstream-version', default='1.2.2',
+                    help='upstream tweak version (for the settings footer)')
     ap.add_argument('--out', required=True)
     args = ap.parse_args()
 
@@ -137,11 +208,18 @@ def main():
     # Extras + substrate from previous release.
     for name in EXTRA_DYLIBS:
         added[APP + 'Frameworks/' + name] = zex.read(APP + 'Frameworks/' + name)
+    extra_loc_changed = {}
     for bundle in EXTRA_BUNDLES:
         for n in ex_names:
             if n.startswith(APP + bundle + '/') and not n.endswith('/'):
-                added[n] = zex.read(n)
-                added[APP + 'Frameworks/' + n[len(APP):]] = zex.read(n)
+                data = zex.read(n)
+                if n.endswith('.lproj/Localizable.strings'):
+                    lang = re.search(r'/([\w-]+)\.lproj/', n).group(1)
+                    data, changed = patch_extra_bundle_strings(data, bundle, lang)
+                    if changed:
+                        extra_loc_changed[f'{bundle}:{lang}'] = changed
+                added[n] = data
+                added[APP + 'Frameworks/' + n[len(APP):]] = data
     for n in ex_names:
         if n.startswith(APP + 'Frameworks/CydiaSubstrate.framework/') and not n.endswith('/'):
             added[n] = zex.read(n)
@@ -164,6 +242,7 @@ def main():
                 youtube_version = info.get('YTPEBaseVersion') or info.get('CFBundleShortVersionString')
                 info['YTPEBaseVersion'] = youtube_version
                 info['YTPEModVersion'] = args.version
+                info['YTPEUpstreamVersion'] = args.upstream_version
                 info['CFBundleShortVersionString'] = args.version
                 info['CFBundleVersion'] = args.version
                 info['NSPhotoLibraryAddUsageDescription'] = \
@@ -223,6 +302,19 @@ def main():
     missing_ja = [k for k in en if k not in ja]
     same = [k for k in en if en[k] == ja.get(k)]
     ytk = z.read(APP + 'Frameworks/YTKACE.dylib')
+    addon = z.read(APP + 'Frameworks/' + ADDON_NAME)
+    extra_ja_residual = {}
+    for bundle in EXTRA_BUNDLES:
+        try:
+            table = plistlib.loads(z.read(
+                APP + bundle + '/ja.lproj/Localizable.strings'))
+        except Exception:
+            continue
+        hits = [k for k, v in table.items() if isinstance(v, str) and
+                any(x in v for x in ('Gonerino', 'YTABConfig', 'YTweaks',
+                                      'DontEatMyContent', 'YTKACE', 'itzzace'))]
+        if hits:
+            extra_ja_residual[bundle] = hits
     report = {
         'out': args.out,
         'size': os.path.getsize(args.out),
@@ -241,6 +333,12 @@ def main():
                                   'itzzace': ytk.count(b'itzzace')},
         'license_gate_strings': ytk.count(b'license key') + ytk.count(b'License Key')
                                 + ytk.count(b'activation'),
+        'extra_localizable_changed': extra_loc_changed,
+        'extra_ja_brand_residual': extra_ja_residual,
+        'addon_github_redirect': b'github.com/d51youkun/YouTubePro' in addon,
+        'addon_speed_10x': b'YTVarispeedSwitchControllerImpl' in addon
+                           and b'maximumPlaybackRate' in addon,
+        'upstream_version_recorded': info.get('YTPEUpstreamVersion'),
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if brand_ja or missing_ja:
