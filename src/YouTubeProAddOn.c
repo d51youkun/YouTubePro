@@ -456,98 +456,75 @@ static void appWillResignActive(id self, SEL _cmd, id note) {
 }
 
 // ---------- speed preset chips: 0.25 / 1.0 / 3 / 5 / 10 ----------
-// The speed sheet (slider + 5 chips) is built by the upstream filler
-// (YTBAPlaybackRateSelectorMenuSheetFillerBlock) from
-// YTIGranularVariableSpeedConfig.defaultPlaybackRateOptionsArray, an
-// NSMutableArray of YTIGranularVariableSpeedConfig_PlaybackRateOption
-// (label NSString + value int, value = rate * 100). The hardcoded
-// defaults are 25/100/125/150/200. YTIPlaybackRateSelectorMenuSheetViewModel
-// carries the same options plus defaultPlaybackRateChipLabelsArray.
+// The speed sheet (slider + 5 chips) is built by
+// +[YTIPlaybackRateSelectorMenuSheetViewModel
+// playbackRateSelectorMenuSheetViewModelWithConfig:] from a
+// YTIGranularVariableSpeedConfig: it reads maximum/minimum/stepSize
+// (ints, rate * 100) and enumerates defaultPlaybackRateOptionsArray
+// (YTIGranularVariableSpeedConfig_PlaybackRateOption, label NSString +
+// value int; hardcoded defaults 25/100/125/150/200 with labels
+// "0.25"/"1.0"/"1.25"/"1.5"/"2.0" in
+// +defaultGranularVariableSpeedConfig), building one
+// YTIPlaybackRateOptionViewModel renderer per option. The chip value
+// comes from option.value / 100, so rewriting label AND value makes
+// tapping a chip apply 3x/5x/10x, not just relabel it.
 //
-// Both classes are GPB (protobuf) messages: their accessors do not
-// exist in the class method list at all and are resolved dynamically
-// by GPBMessage on first use. The 1.9.2 hook scanned
-// class_copyMethodList for these selectors, found nothing, and never
-// installed -- that is why the chips stayed 0.25/1.0/1.25/1.5/2.0.
-// Here we force GPB to resolve each accessor (by sending it to a
-// throwaway instance), then swizzle the resolved method. The IMP
-// rewrites the original array in place (label AND value), so tapping
-// a chip applies 3x/5x/10x, not just relabels it. maximumPlaybackRate
-// is raised the same way (int x100 on the config, float on the view
-// model) so the slider keeps reaching 10x.
+// DO NOT hook the view model's own defaultPlaybackRateOptionsArray:
+// despite the identical selector name, that array holds YTIRenderer
+// objects the builder addObject:s into it one by one. 1.9.4/1.9.5
+// hooked it and normalized it like the config array, which replaced
+// renderers with PlaybackRateOption objects and removed renderers
+// again on the next getter call; the sheet then never presented
+// (gear menu closed, no sheet). The view model's maximumPlaybackRate
+// is a float derived from config.maximumPlaybackRate / 100 in the
+// builder, so raising the config int to 1000 keeps the slider at 10x
+// without touching the view model at all. There is also no compiled
+// call site for defaultPlaybackRateChipLabelsArray in the binary.
+//
+// The config class is a GPB (protobuf) message: its accessors do not
+// exist in the class method list and are resolved dynamically by
+// GPBMessage on first use (block IMPs capturing the field descriptor,
+// so they do not depend on _cmd and swizzle like normal methods).
+// The 1.9.2 hook scanned class_copyMethodList for these selectors,
+// found nothing, and never installed -- that is why the chips stayed
+// 0.25/1.0/1.25/1.5/2.0. Here we force GPB to resolve each accessor
+// (by sending it to a throwaway instance), then swizzle it.
+//
+// The rewrite is deliberately narrow so the sheet always opens:
+// only a complete list of exactly 5 PlaybackRateOption elements is
+// rewritten, in place (label/value setters only, no add/remove/
+// replace on the GPB array). During +defaultGranularVariableSpeedConfig
+// construction the getter is called before each addObject: with
+// 0..4 elements; those calls pass through untouched, and the
+// builder's enumeration getter sees the finished 5 and rewrites
+// them. Any other shape (server config with a different count or
+// element type) is left exactly as upstream made it.
 static const int kPresetValues[] = {25, 100, 300, 500, 1000};
-static const float kPresetRates[] = {0.25f, 1.0f, 3.0f, 5.0f, 10.0f};
 static const char *kPresetLabels[] = {"0.25", "1.0", "3", "5", "10"};
-static id makePresetOption(int i) {
-    Class cls = objc_getClass(
-        "YTIGranularVariableSpeedConfig_PlaybackRateOption");
-    if (!cls) return NULL;
-    id option = MSG0(MSG0((id)cls, "alloc"), "init");
-    if (!option) return NULL;
-    MSG1(option, "setLabel:", STR(kPresetLabels[i]));
-    ((void (*)(id, SEL, NSInteger))objc_msgSend)(
-        option, S("setValue:"), (NSInteger)kPresetValues[i]);
-    return option;
-}
-static id normalizePresetArray(id array, BOOL labelsOnly) {
-    if (!isKind(array, "NSMutableArray")) return array;
+static id myPresetOptions(id self, SEL _cmd) {
+    id array = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigPresetOptions"));
+    if (!array) return array;
     NSUInteger n = ((NSUInteger (*)(id, SEL))objc_msgSend)(array, S("count"));
-    while (n > 5) {
-        MSG0(array, "removeLastObject");
-        n--;
+    if (n != 5) return array;
+    for (int i = 0; i < 5; i++) {
+        id el = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+            array, S("objectAtIndex:"), (NSUInteger)i);
+        const char *cls = el ? object_getClassName(el) : NULL;
+        if (!cls || strcmp(cls, "YTIGranularVariableSpeedConfig_PlaybackRateOption") != 0)
+            return array;
     }
     for (int i = 0; i < 5; i++) {
-        if ((NSUInteger)i < n) {
-            id el = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
-                array, S("objectAtIndex:"), (NSUInteger)i);
-            if (labelsOnly || isKind(el, "NSString")) {
-                ((void (*)(id, SEL, NSUInteger, id))objc_msgSend)(
-                    array, S("replaceObjectAtIndex:withObject:"),
-                    (NSUInteger)i, STR(kPresetLabels[i]));
-            } else if (isKind(el, "NSNumber")) {
-                id num = ((id (*)(id, SEL, double))objc_msgSend)(
-                    CLS("NSNumber"), S("numberWithDouble:"),
-                    (double)kPresetRates[i]);
-                ((void (*)(id, SEL, NSUInteger, id))objc_msgSend)(
-                    array, S("replaceObjectAtIndex:withObject:"),
-                    (NSUInteger)i, num);
-            } else if (responds(el, "setLabel:") && responds(el, "setValue:")) {
-                MSG1(el, "setLabel:", STR(kPresetLabels[i]));
-                ((void (*)(id, SEL, NSInteger))objc_msgSend)(
-                    el, S("setValue:"), (NSInteger)kPresetValues[i]);
-                if (responds(el, "setIsPremiumUpsell:"))
-                    MSG1(el, "setIsPremiumUpsell:", (id)(NSInteger)NO);
-            } else {
-                id option = makePresetOption(i);
-                if (option)
-                    ((void (*)(id, SEL, NSUInteger, id))objc_msgSend)(
-                        array, S("replaceObjectAtIndex:withObject:"),
-                        (NSUInteger)i, option);
-            }
-        } else {
-            id el = labelsOnly ? STR(kPresetLabels[i]) : makePresetOption(i);
-            if (el) MSG1(array, "addObject:", el);
-        }
+        id el = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+            array, S("objectAtIndex:"), (NSUInteger)i);
+        MSG1(el, "setLabel:", STR(kPresetLabels[i]));
+        ((void (*)(id, SEL, int))objc_msgSend)(
+            el, S("setValue:"), kPresetValues[i]);
     }
     return array;
 }
-static id myPresetOptions(id self, SEL _cmd) {
-    id original = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigPresetOptions"));
-    return normalizePresetArray(original, NO);
-}
-static id myPresetChipLabels(id self, SEL _cmd) {
-    id original = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigPresetChipLabels"));
-    return normalizePresetArray(original, YES);
-}
-static NSInteger myMaxRateInt(id self, SEL _cmd) {
-    NSInteger orig = ((NSInteger (*)(id, SEL))objc_msgSend)(
-        self, S("ytpOrigMaxRateInt"));
+static int myMaxRateInt(id self, SEL _cmd) {
+    int orig = ((int (*)(id, SEL))objc_msgSend)(self, S("ytpOrigMaxRateInt"));
     return orig < 1000 ? 1000 : orig;
-}
-static float myMaxRateFloat(id self, SEL _cmd) {
-    float orig = ((float (*)(id, SEL))objc_msgSend)(
-        self, S("ytpOrigMaxRateFloat"));
-    return orig < 10.0f ? 10.0f : orig;
 }
 // GPB accessors are resolved dynamically; sending the selector to a
 // throwaway instance forces GPBMessage to install the real method on
@@ -570,19 +547,12 @@ static BOOL gSpeedHooksInstalled = NO;
 static void installSpeedHooks(void) {
     if (gSpeedHooksInstalled) return;
     Class granular = objc_getClass("YTIGranularVariableSpeedConfig");
-    Class viewModel = objc_getClass("YTIPlaybackRateSelectorMenuSheetViewModel");
-    if (!granular && !viewModel) return;
+    if (!granular) return;
     installGPBMethod(granular, "defaultPlaybackRateOptionsArray",
                      "ytpOrigPresetOptions", (IMP)myPresetOptions, "@@:");
     installGPBMethod(granular, "maximumPlaybackRate",
                      "ytpOrigMaxRateInt", (IMP)myMaxRateInt, "i@:");
-    installGPBMethod(viewModel, "defaultPlaybackRateOptionsArray",
-                     "ytpOrigPresetOptions", (IMP)myPresetOptions, "@@:");
-    installGPBMethod(viewModel, "defaultPlaybackRateChipLabelsArray",
-                     "ytpOrigPresetChipLabels", (IMP)myPresetChipLabels, "@@:");
-    installGPBMethod(viewModel, "maximumPlaybackRate",
-                     "ytpOrigMaxRateFloat", (IMP)myMaxRateFloat, "f@:");
-    if (granular && viewModel) gSpeedHooksInstalled = YES;
+    gSpeedHooksInstalled = YES;
 }
 
 // ---------- download formats: Photos-compatible only ----------
