@@ -18,10 +18,3 @@ iOS向けYouTubeアプリの拡張版（日本語向け）です。設定・ダ�
 - 最新版は [Releases](https://github.com/d51youkun/YouTubePro/releases) からダウンロードできます。
 - 上流の更新に合わせて自動で新しい版がビルドされ、リリースされます。
 
-## ライセンス
-
-土台のtweakはMITライセンスのオープンソースで、日本語向けに作ることについて作者の許可を得ています。著作権表示とライセンス文は [LICENSE](LICENSE)、第三者表記は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に保持しています。
-
-## ビルド
-
-パッケージ処理は `tools/build_youtubepro.py`、上流の版チェックは `tools/check_upstream.py`、自前アドオンのソースは `src/YouTubeProAddOn.c` です。自動更新は `.github/workflows/auto-update.yml`（6時間ごと）で回ります。
