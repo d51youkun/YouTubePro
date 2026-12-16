@@ -343,7 +343,10 @@ def main():
         'addon_speed_10x': b'YTVarispeedSwitchControllerImpl' in addon
                            and b'maximumPlaybackRate' in addon,
         'addon_speed_presets': b'defaultPlaybackRateChipLabelsArray' in addon
-                               and b'defaultPlaybackRateOptionsArray' in addon,
+                               and b'defaultPlaybackRateOptionsArray' in addon
+                               and b'YTIGranularVariableSpeedConfig' in addon
+                               and b'YTIPlaybackRateSelectorMenuSheetViewModel' in addon
+                               and b'YTIGranularVariableSpeedConfig_PlaybackRateOption' in addon,
         'addon_dynamic_island_hold': b'MPNowPlayingInfoCenter' in addon
                                      and b'setNowPlayingInfo:' in addon,
         'addon_seed192': b'YTP.Seeded192' in addon
