@@ -1,1 +1,5 @@
-{"upstream_version":"6.9.3","youtube_version":"21.50.4","youtubepro_version":"1.8.0"}
+{
+  "upstream_version": "6.9.3",
+  "youtubepro_version": "1.8.0",
+  "youtube_version": "21.50.4"
+}
