@@ -364,52 +364,6 @@ static NSInteger myRootNumberOfSections(id self, SEL _cmd, id table) {
     return orig > 0 ? orig - 1 : orig;
 }
 
-// ---------- playback speed 0.25x-10x ----------
-static double myMaxRateDouble(id self, SEL _cmd) { return 10.0; }
-static float myMaxRateFloat(id self, SEL _cmd) { return 10.0f; }
-static NSInteger myMaxRateInteger(id self, SEL _cmd) { return 1000; }
-static NSUInteger myMaxRateUnsigned(id self, SEL _cmd) { return 1000; }
-
-static void installMaxRateHooks(void) {
-    unsigned int count = 0;
-    Class *classes = objc_copyClassList(&count);
-    const char *selectors[] = {"maximumPlaybackRate", "maxPlaybackRate", NULL};
-    for (unsigned int i = 0; i < count; i++) {
-        Class cls = classes[i];
-        const char *name = object_getClassName((id)cls);
-        if (!name) continue;
-        if (!strstr(name, "GranularVariableSpeedConfig") &&
-            !strstr(name, "PlayerHotConfig"))
-            continue;
-        for (int s = 0; selectors[s]; s++) {
-            if (!methodDefinedInClass(cls, selectors[s])) continue;
-            Method m = class_getInstanceMethod(cls, S(selectors[s]));
-            char ret[16] = {0};
-            method_getReturnType(m, ret, sizeof(ret));
-            IMP imp = NULL;
-            const char *types = NULL;
-            char origSel[64];
-            const char *prefix = "ytpOrig";
-            unsigned long pi = 0;
-            while (prefix[pi]) { origSel[pi] = prefix[pi]; pi++; }
-            const char *sel = selectors[s];
-            origSel[pi++] = (char)(sel[0] - 'a' + 'A');
-            unsigned long j = 1;
-            while (sel[j] && pi < sizeof(origSel) - 1) origSel[pi++] = sel[j++];
-            origSel[pi] = 0;
-            if (ret[0] == 'd') { imp = (IMP)myMaxRateDouble; types = "d@:"; }
-            else if (ret[0] == 'f') { imp = (IMP)myMaxRateFloat; types = "f@:"; }
-            else if (ret[0] == 'q' || ret[0] == 'l' || ret[0] == 'i' || ret[0] == 's' || ret[0] == 'c') {
-                imp = (IMP)myMaxRateInteger; types = "q@:";
-            } else if (ret[0] == 'Q' || ret[0] == 'L' || ret[0] == 'I' || ret[0] == 'S' || ret[0] == 'C') {
-                imp = (IMP)myMaxRateUnsigned; types = "Q@:";
-            }
-            if (imp) swizzle(cls, selectors[s], origSel, imp, types);
-        }
-    }
-    if (classes) free(classes);
-}
-
 static id myVarispeedInit(id self, SEL _cmd) {
     id controller = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigVarispeedInit"));
     if (!controller) return controller;
@@ -502,81 +456,133 @@ static void appWillResignActive(id self, SEL _cmd, id note) {
 }
 
 // ---------- speed preset chips: 0.25 / 1.0 / 3 / 5 / 10 ----------
+// The speed sheet (slider + 5 chips) is built by the upstream filler
+// (YTBAPlaybackRateSelectorMenuSheetFillerBlock) from
+// YTIGranularVariableSpeedConfig.defaultPlaybackRateOptionsArray, an
+// NSMutableArray of YTIGranularVariableSpeedConfig_PlaybackRateOption
+// (label NSString + value int, value = rate * 100). The hardcoded
+// defaults are 25/100/125/150/200. YTIPlaybackRateSelectorMenuSheetViewModel
+// carries the same options plus defaultPlaybackRateChipLabelsArray.
+//
+// Both classes are GPB (protobuf) messages: their accessors do not
+// exist in the class method list at all and are resolved dynamically
+// by GPBMessage on first use. The 1.9.2 hook scanned
+// class_copyMethodList for these selectors, found nothing, and never
+// installed -- that is why the chips stayed 0.25/1.0/1.25/1.5/2.0.
+// Here we force GPB to resolve each accessor (by sending it to a
+// throwaway instance), then swizzle the resolved method. The IMP
+// rewrites the original array in place (label AND value), so tapping
+// a chip applies 3x/5x/10x, not just relabels it. maximumPlaybackRate
+// is raised the same way (int x100 on the config, float on the view
+// model) so the slider keeps reaching 10x.
+static const int kPresetValues[] = {25, 100, 300, 500, 1000};
 static const float kPresetRates[] = {0.25f, 1.0f, 3.0f, 5.0f, 10.0f};
 static const char *kPresetLabels[] = {"0.25", "1.0", "3", "5", "10"};
-static id presetArrayFrom(id original, BOOL labelsOnly) {
-    if (!isKind(original, "NSArray")) return original;
-    NSUInteger n = ((NSUInteger (*)(id, SEL))objc_msgSend)(original, S("count"));
-    if (n == 0) return original;
-    id first = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(original, S("objectAtIndex:"), (NSUInteger)0);
-    id out = MSG0(CLS("NSMutableArray"), "array");
-    if (labelsOnly || isKind(first, "NSString")) {
-        for (int i = 0; i < 5; i++) MSG1(out, "addObject:", STR(kPresetLabels[i]));
-        return MSG0(out, "copy");
-    }
-    if (isKind(first, "NSNumber")) {
-        for (int i = 0; i < 5; i++) {
-            id num = ((id (*)(id, SEL, double))objc_msgSend)(
-                CLS("NSNumber"), S("numberWithDouble:"), (double)kPresetRates[i]);
-            MSG1(out, "addObject:", num);
-        }
-        return MSG0(out, "copy");
-    }
-    // Option objects: rebuild through initWithTitle:rate: when available,
-    // otherwise mutate copies through KVC.
-    Class optionClass = (Class)object_getClass(first);
-    id probe = MSG0((id)optionClass, "alloc");
-    if (responds(probe, "initWithTitle:rate:")) {
-        for (int i = 0; i < 5; i++) {
-            id option = ((id (*)(id, SEL, id, float))objc_msgSend)(
-                MSG0((id)optionClass, "alloc"), S("initWithTitle:rate:"),
-                STR(kPresetLabels[i]), kPresetRates[i]);
-            if (option) MSG1(out, "addObject:", option);
-        }
-        if (((NSUInteger (*)(id, SEL))objc_msgSend)(out, S("count")) > 0)
-            return MSG0(out, "copy");
-        return original;
-    }
-    if (!responds(first, "setRate:")) return original;
-    for (int i = 0; i < 5 && (NSUInteger)i < n; i++) {
-        id option = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
-            original, S("objectAtIndex:"), (NSUInteger)i);
-        id num = ((id (*)(id, SEL, double))objc_msgSend)(
-            CLS("NSNumber"), S("numberWithDouble:"), (double)kPresetRates[i]);
-        MSG2(option, "setValue:forKey:", num, STR("rate"));
-        MSG2(option, "setValue:forKey:", STR(kPresetLabels[i]), STR("title"));
-        MSG1(out, "addObject:", option);
-    }
-    return MSG0(out, "copy");
+static id makePresetOption(int i) {
+    Class cls = objc_getClass(
+        "YTIGranularVariableSpeedConfig_PlaybackRateOption");
+    if (!cls) return NULL;
+    id option = MSG0(MSG0((id)cls, "alloc"), "init");
+    if (!option) return NULL;
+    MSG1(option, "setLabel:", STR(kPresetLabels[i]));
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(
+        option, S("setValue:"), (NSInteger)kPresetValues[i]);
+    return option;
 }
-static id myPresetChipLabels(id self, SEL _cmd) {
-    id original = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigPresetChipLabels"));
-    return presetArrayFrom(original, YES);
+static id normalizePresetArray(id array, BOOL labelsOnly) {
+    if (!isKind(array, "NSMutableArray")) return array;
+    NSUInteger n = ((NSUInteger (*)(id, SEL))objc_msgSend)(array, S("count"));
+    while (n > 5) {
+        MSG0(array, "removeLastObject");
+        n--;
+    }
+    for (int i = 0; i < 5; i++) {
+        if ((NSUInteger)i < n) {
+            id el = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+                array, S("objectAtIndex:"), (NSUInteger)i);
+            if (labelsOnly || isKind(el, "NSString")) {
+                ((void (*)(id, SEL, NSUInteger, id))objc_msgSend)(
+                    array, S("replaceObjectAtIndex:withObject:"),
+                    (NSUInteger)i, STR(kPresetLabels[i]));
+            } else if (isKind(el, "NSNumber")) {
+                id num = ((id (*)(id, SEL, double))objc_msgSend)(
+                    CLS("NSNumber"), S("numberWithDouble:"),
+                    (double)kPresetRates[i]);
+                ((void (*)(id, SEL, NSUInteger, id))objc_msgSend)(
+                    array, S("replaceObjectAtIndex:withObject:"),
+                    (NSUInteger)i, num);
+            } else if (responds(el, "setLabel:") && responds(el, "setValue:")) {
+                MSG1(el, "setLabel:", STR(kPresetLabels[i]));
+                ((void (*)(id, SEL, NSInteger))objc_msgSend)(
+                    el, S("setValue:"), (NSInteger)kPresetValues[i]);
+                if (responds(el, "setIsPremiumUpsell:"))
+                    MSG1(el, "setIsPremiumUpsell:", (id)(NSInteger)NO);
+            } else {
+                id option = makePresetOption(i);
+                if (option)
+                    ((void (*)(id, SEL, NSUInteger, id))objc_msgSend)(
+                        array, S("replaceObjectAtIndex:withObject:"),
+                        (NSUInteger)i, option);
+            }
+        } else {
+            id el = labelsOnly ? STR(kPresetLabels[i]) : makePresetOption(i);
+            if (el) MSG1(array, "addObject:", el);
+        }
+    }
+    return array;
 }
 static id myPresetOptions(id self, SEL _cmd) {
     id original = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigPresetOptions"));
-    return presetArrayFrom(original, NO);
+    return normalizePresetArray(original, NO);
 }
-static void installSpeedPresetHooks(void) {
-    unsigned int count = 0;
-    Class *classes = objc_copyClassList(&count);
-    for (unsigned int i = 0; i < count; i++) {
-        Class cls = classes[i];
-        if (methodDefinedInClass(cls, "defaultPlaybackRateChipLabelsArray"))
-            swizzle(cls, "defaultPlaybackRateChipLabelsArray",
-                    "ytpOrigPresetChipLabels", (IMP)myPresetChipLabels, "@@:");
-        if (methodDefinedInClass(cls, "defaultPlaybackRateOptionsArray"))
-            swizzle(cls, "defaultPlaybackRateOptionsArray",
-                    "ytpOrigPresetOptions", (IMP)myPresetOptions, "@@:");
-        Class meta = (Class)object_getClass((id)cls);
-        if (meta && methodDefinedInClass(meta, "defaultPlaybackRateChipLabelsArray"))
-            swizzleClassMethod(cls, "defaultPlaybackRateChipLabelsArray",
-                               "ytpOrigPresetChipLabels", (IMP)myPresetChipLabels, "@@:");
-        if (meta && methodDefinedInClass(meta, "defaultPlaybackRateOptionsArray"))
-            swizzleClassMethod(cls, "defaultPlaybackRateOptionsArray",
-                               "ytpOrigPresetOptions", (IMP)myPresetOptions, "@@:");
+static id myPresetChipLabels(id self, SEL _cmd) {
+    id original = ((id (*)(id, SEL))objc_msgSend)(self, S("ytpOrigPresetChipLabels"));
+    return normalizePresetArray(original, YES);
+}
+static NSInteger myMaxRateInt(id self, SEL _cmd) {
+    NSInteger orig = ((NSInteger (*)(id, SEL))objc_msgSend)(
+        self, S("ytpOrigMaxRateInt"));
+    return orig < 1000 ? 1000 : orig;
+}
+static float myMaxRateFloat(id self, SEL _cmd) {
+    float orig = ((float (*)(id, SEL))objc_msgSend)(
+        self, S("ytpOrigMaxRateFloat"));
+    return orig < 10.0f ? 10.0f : orig;
+}
+// GPB accessors are resolved dynamically; sending the selector to a
+// throwaway instance forces GPBMessage to install the real method on
+// the class so it can be swizzled like any other method.
+static void installGPBMethod(Class cls, const char *sel, const char *origSel,
+                             IMP imp, const char *types) {
+    if (!cls) return;
+    if (class_getInstanceMethod(cls, S(origSel))) return;
+    if (!class_getInstanceMethod(cls, S(sel))) {
+        id probe = MSG0(MSG0((id)cls, "alloc"), "init");
+        if (probe) {
+            (void)((id (*)(id, SEL))objc_msgSend)(probe, S(sel));
+            MSG0(probe, "release");
+        }
     }
-    if (classes) free(classes);
+    if (class_getInstanceMethod(cls, S(sel)))
+        swizzle(cls, sel, origSel, imp, types);
+}
+static BOOL gSpeedHooksInstalled = NO;
+static void installSpeedHooks(void) {
+    if (gSpeedHooksInstalled) return;
+    Class granular = objc_getClass("YTIGranularVariableSpeedConfig");
+    Class viewModel = objc_getClass("YTIPlaybackRateSelectorMenuSheetViewModel");
+    if (!granular && !viewModel) return;
+    installGPBMethod(granular, "defaultPlaybackRateOptionsArray",
+                     "ytpOrigPresetOptions", (IMP)myPresetOptions, "@@:");
+    installGPBMethod(granular, "maximumPlaybackRate",
+                     "ytpOrigMaxRateInt", (IMP)myMaxRateInt, "i@:");
+    installGPBMethod(viewModel, "defaultPlaybackRateOptionsArray",
+                     "ytpOrigPresetOptions", (IMP)myPresetOptions, "@@:");
+    installGPBMethod(viewModel, "defaultPlaybackRateChipLabelsArray",
+                     "ytpOrigPresetChipLabels", (IMP)myPresetChipLabels, "@@:");
+    installGPBMethod(viewModel, "maximumPlaybackRate",
+                     "ytpOrigMaxRateFloat", (IMP)myMaxRateFloat, "f@:");
+    if (granular && viewModel) gSpeedHooksInstalled = YES;
 }
 
 // ---------- download formats: Photos-compatible only ----------
@@ -734,8 +740,7 @@ static void installLateHooks(void) {
         swizzle(varispeed, "init", "ytpOrigVarispeedInit",
                 (IMP)myVarispeedInit, "@@:");
     }
-    installMaxRateHooks();
-    installSpeedPresetHooks();
+    installSpeedHooks();
     installDownloadFormatHook();
     installNativeSettingsHooks();
 }
@@ -884,6 +889,7 @@ static void init(void) {
     // pass on first viewDidAppear installs this instead.
     installDownloadFormatHook();
     installNativeSettingsHooks();
+    installSpeedHooks();
 
     id d = defaults();
     if (d) {
