@@ -15,7 +15,7 @@
         {
           "useSpacing": true,
           "class": "DepictionMarkdownView",
-          "markdown": "iOS向けYouTubeアプリの拡張版。設定・ダウンロードマネージャは日本語表示です。利用にはライセンス認証が必要です。"
+          "markdown": "iOS向けYouTubeアプリの拡張版（日本語向け）。設定・ダウンロード・拡張機能は日本語表示です。無料で利用でき、ライセンス認証はありません。"
         },
         {
           "spacing": 8,
