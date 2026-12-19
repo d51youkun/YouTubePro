@@ -14,9 +14,23 @@ from verify_addon import verify_addon_bytes
 APP = 'Payload/YouTube.app/'
 ADDON_NAME = 'YouTubeProAddOn.dylib'
 EXTRA_DYLIBS = ['YouGroupSettings.dylib', 'YTABConfig.dylib', 'YTweaks.dylib',
-                'DontEatMyContent.dylib', 'Gonerino.dylib']
+                'DontEatMyContent.dylib', 'Gonerino.dylib',
+                # MaxTube extras added in 1.10.0 (YTVideoOverlay first:
+                # YTUHD/YouMute reference it). Assets live in
+                # extras/maxtube/ until a release IPA carries them, after
+                # which the previous-IPA carry-over takes over.
+                'YTVideoOverlay.dylib', 'YTUHD.dylib', 'YouMute.dylib',
+                'YTGIFBar.dylib']
 EXTRA_BUNDLES = ['YouGroupSettings.bundle', 'YTABC.bundle', 'YTWKS.bundle',
-                 'DontEatMyContent.bundle', 'Gonerino.bundle']
+                 'DontEatMyContent.bundle', 'Gonerino.bundle',
+                 'YTVideoOverlay.bundle', 'YTUHD.bundle', 'YouMute.bundle']
+# Non-bundle extra files: (repo path under extras/maxtube/, IPA paths)
+EXTRA_FILES = [
+    ('YTGIFBar/Pikatchu.gif',
+     ['Frameworks/YTGIFBar/Pikatchu.gif', 'YTGIFBar/Pikatchu.gif']),
+]
+MAXTUBE_ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              '..', 'extras', 'maxtube')
 
 # Japanese additions/fixes for the upstream ja localization.
 JA_FIXES = {
@@ -89,6 +103,23 @@ EXTRA_BUNDLE_FIXES = {
     'DontEatMyContent.bundle': {
         'ja': [], '*': [('DontEatMyContent', 'Content Keeper')], 'blank_keys': []},
     'YouGroupSettings.bundle': {'ja': [], '*': [], 'blank_keys': []},
+    'YTVideoOverlay.bundle': {
+        'ja': [('動画のオーバーレイ', '動画オーバーレイ')],
+        '*': [('YTVideoOverlay', 'Video Overlay')],
+        'blank_keys': [],
+    },
+    'YTUHD.bundle': {
+        'ja': [('ボタンはYTVideoOverlay tweakで設定できます。',
+                'ボタンは動画オーバーレイ設定で設定できます。')],
+        '*': [('YTVideoOverlay tweak', 'Video Overlay settings'),
+              ('YTUHD', 'UHD Unlock')],
+        'blank_keys': [],
+    },
+    'YouMute.bundle': {
+        'ja': [],
+        '*': [('YouMute', 'Mute Button')],
+        'blank_keys': [],
+    },
 }
 
 
@@ -221,21 +252,47 @@ def main():
     ex_names = zex.namelist()
 
     added = {}
-    # Extras + substrate from previous release.
+    # Extras + substrate from previous release; newly added extras that
+    # the previous release does not carry yet come from extras/maxtube/
+    # in the repository (1.10.0 MaxTube additions).
     for name in EXTRA_DYLIBS:
-        added[APP + 'Frameworks/' + name] = zex.read(APP + 'Frameworks/' + name)
+        key = APP + 'Frameworks/' + name
+        if key in ex_names:
+            added[key] = zex.read(key)
+        else:
+            with open(os.path.join(MAXTUBE_ASSETS, 'Frameworks', name), 'rb') as f:
+                added[key] = f.read()
     extra_loc_changed = {}
     for bundle in EXTRA_BUNDLES:
-        for n in ex_names:
-            if n.startswith(APP + bundle + '/') and not n.endswith('/'):
+        found = [n for n in ex_names
+                 if n.startswith(APP + bundle + '/') and not n.endswith('/')]
+        if not found:
+            bundle_dir = os.path.join(MAXTUBE_ASSETS, bundle)
+            for root, _dirs, files in os.walk(bundle_dir):
+                for fn in files:
+                    rel = os.path.relpath(os.path.join(root, fn), bundle_dir)
+                    found.append(APP + bundle + '/' + rel.replace(os.sep, '/'))
+        for n in found:
+            if n in ex_names:
                 data = zex.read(n)
-                if n.endswith('.lproj/Localizable.strings'):
-                    lang = re.search(r'/([\w-]+)\.lproj/', n).group(1)
-                    data, changed = patch_extra_bundle_strings(data, bundle, lang)
-                    if changed:
-                        extra_loc_changed[f'{bundle}:{lang}'] = changed
-                added[n] = data
-                added[APP + 'Frameworks/' + n[len(APP):]] = data
+            else:
+                with open(os.path.join(MAXTUBE_ASSETS, n[len(APP):]), 'rb') as f:
+                    data = f.read()
+            if n.endswith('.lproj/Localizable.strings'):
+                lang = re.search(r'/([\w-]+)\.lproj/', n).group(1)
+                data, changed = patch_extra_bundle_strings(data, bundle, lang)
+                if changed:
+                    extra_loc_changed[f'{bundle}:{lang}'] = changed
+            added[n] = data
+            added[APP + 'Frameworks/' + n[len(APP):]] = data
+    for repo_rel, ipa_rels in EXTRA_FILES:
+        for rel in ipa_rels:
+            key = APP + rel
+            if key in ex_names:
+                added[key] = zex.read(key)
+            else:
+                with open(os.path.join(MAXTUBE_ASSETS, repo_rel), 'rb') as f:
+                    added[key] = f.read()
     for n in ex_names:
         if n.startswith(APP + 'Frameworks/CydiaSubstrate.framework/') and not n.endswith('/'):
             added[n] = zex.read(n)
@@ -370,6 +427,18 @@ def main():
                          and b'YTKACE.Preference.Downloads.SaveLocation' in addon
                          and b'YTKACE.Preference.Shorts.RemixHidden' in addon
                          and b'YTKACE.Preference.Ads.PremiumPromosHidden' in addon,
+        'addon_seed1100_captions_reset': b'YTP.Seeded1100' in addon
+                         and b'YTKACE.Preference.Playback.CaptionsMode' in addon
+                         and b'YTKACE.Preference.Playback.CaptionLanguage' in addon
+                         and b'YTKACE.State.CaptionsUserOff' in addon,
+        'addon_all_settings_export': b'__YouTubeProSettingsVersion' in addon
+                         and b'persistentDomainNames' in addon
+                         and b'initWithSuiteName:' in addon,
+        'maxtube_extras_present': all(
+            APP + 'Frameworks/' + n in names for n in
+            ('YTVideoOverlay.dylib', 'YTUHD.dylib', 'YouMute.dylib',
+             'YTGIFBar.dylib'))
+            and APP + 'Frameworks/YTGIFBar/Pikatchu.gif' in names,
         'addon_native_settings_brand': b'YTSettingsSectionItem' in addon
                                        and b'itemWithTitle:titleDescription:' in addon,
         'addon_photos_format_filter': b'YTKACEStreamResolver' in addon
