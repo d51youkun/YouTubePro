@@ -122,6 +122,15 @@ static const char *kExactJa[][2] = {
     {"Credits", "クレジット"},
     {"Return YouTube Dislike", "低評価数の復活"},
     {"Open in YTKACE", "YouTubeProで開く"},
+    {"YTUHD", "高画質解放"},
+    {"YTVideoOverlay", "動画オーバーレイ"},
+    {"YouMute", "ミュートボタン"},
+    {"YTGIFBar", "GIFバー"},
+    {"Enable YTGIFBar", "GIFバーを有効にする"},
+    {"Scrubber Size", "つまみの大きさ"},
+    {"No image selected", "画像が選択されていません"},
+    {"Restore Pikatchu Default", "既定のGIFに戻す"},
+    {"Use Pikatchu GIF by Default", "既定のGIFを使う"},
     {NULL, NULL}
 };
 static const char *kReplace[][2] = {
@@ -131,6 +140,11 @@ static const char *kReplace[][2] = {
     {"Gonerino", "ブロックフィルター"},
     {"YTweaks", "追加調整"},
     {"DontEatMyContent", "コンテンツ保持"},
+    {"YTVideoOverlay tweak", "動画オーバーレイ設定"},
+    {"YTVideoOverlay", "動画オーバーレイ"},
+    {"YTGIFBar", "GIFバー"},
+    {"YTUHD", "高画質解放"},
+    {"YouMute", "ミュートボタン"},
     {NULL, NULL}
 };
 static id brandFixed(id text) {
@@ -268,11 +282,90 @@ static void showAlert(const char *msg) {
     MSG3(gVC, "presentViewController:animated:completion:", alert, (id)(NSInteger)YES, NULL);
 }
 static id defaults(void) { return MSG0(CLS("NSUserDefaults"), "standardUserDefaults"); }
-static id bundleID(void) { return MSG0(MSG0(CLS("NSBundle"), "mainBundle"), "bundleIdentifier"); }
+
+// All-settings export (1.10.0): every persistent defaults domain (the
+// app domain plus any suite domains the bundled tweaks use), merged
+// into one flat "settings" dictionary, with the per-domain breakdown
+// kept under "domains" so import can restore each domain exactly.
+// The previous export read only persistentDomainForName:bundleIdentifier,
+// which is empty inside a container host, so it exported almost
+// nothing. Secret-looking keys (tokens, cookies, passwords, sessions)
+// and system global-domain keys are never exported.
+static BOOL isSecretKey(id key) {
+    id lower = MSG0(key, "lowercaseString");
+    const char *t = CSTR(lower);
+    static const char *bad[] = {
+        "token", "password", "passwd", "cookie", "secret", "credential",
+        "session", "auth", "apikey", "api_key", "privatekey", NULL
+    };
+    for (int i = 0; bad[i]; i++) if (strstr(t, bad[i])) return YES;
+    if (strncmp(t, "apple", 5) == 0) return YES;
+    if (strncmp(t, "ns", 2) == 0 && strstr(t, "domain")) return YES;
+    return NO;
+}
+static id filteredSettings(id source) {
+    id out = MSG0(CLS("NSMutableDictionary"), "dictionary");
+    if (!source || !isKind(source, "NSDictionary")) return out;
+    id keys = MSG0(source, "allKeys");
+    NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(keys, S("count"));
+    for (NSUInteger i = 0; i < count; i++) {
+        id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(keys, S("objectAtIndex:"), i);
+        if (!isKind(k, "NSString") || isSecretKey(k)) continue;
+        id v = MSG1(source, "objectForKey:", k);
+        if (v) MSG2(out, "setObject:forKey:", v, k);
+    }
+    return out;
+}
+static id allSettingsExport(void) {
+    id d = defaults();
+    id domains = MSG0(CLS("NSMutableDictionary"), "dictionary");
+    id flat = MSG0(CLS("NSMutableDictionary"), "dictionary");
+    // Enumerate persistent domains when the runtime offers it; always
+    // include the app domain and dictionaryRepresentation as a base so
+    // tweak keys stored in the standard defaults are never missed.
+    id names = NULL;
+    if (responds(d, "persistentDomainNames"))
+        names = MSG0(d, "persistentDomainNames");
+    if (names && isKind(names, "NSArray")) {
+        NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(names, S("count"));
+        for (NSUInteger i = 0; i < count; i++) {
+            id name = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(names, S("objectAtIndex:"), i);
+            if (!isKind(name, "NSString")) continue;
+            id dom = filteredSettings(MSG1(d, "persistentDomainForName:", name));
+            if (((NSUInteger (*)(id, SEL))objc_msgSend)(dom, S("count")) == 0) continue;
+            MSG2(domains, "setObject:forKey:", dom, name);
+            MSG1(flat, "addEntriesFromDictionary:", dom);
+        }
+    }
+    id merged = filteredSettings(MSG0(d, "dictionaryRepresentation"));
+    // dictionaryRepresentation also carries registration/global values;
+    // keep only keys that look like tweak/app settings or that a domain
+    // already provided, to avoid exporting system state.
+    id keys = MSG0(merged, "allKeys");
+    NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(keys, S("count"));
+    for (NSUInteger i = 0; i < count; i++) {
+        id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(keys, S("objectAtIndex:"), i);
+        const char *t = CSTR(k);
+        if (strstr(t, "YTKACE") || strstr(t, "YTP.") || strstr(t, "YT") ||
+            strstr(t, "You") || strstr(t, "Gonerino") || strstr(t, "DEMC") ||
+            strstr(t, "fixCasting") || strstr(t, "Enabled") ||
+            strstr(t, "ytgifbar") || strstr(t, "lowContrast"))
+            MSG2(flat, "setObject:forKey:", MSG1(merged, "objectForKey:", k), k);
+    }
+    id out = MSG0(CLS("NSMutableDictionary"), "dictionary");
+    MSG2(out, "setObject:forKey:",
+         ((id (*)(id, SEL, NSInteger))objc_msgSend)(CLS("NSNumber"), S("numberWithInteger:"), (NSInteger)2),
+         STR("__YouTubeProSettingsVersion"));
+    MSG2(out, "setObject:forKey:", flat, STR("settings"));
+    MSG2(out, "setObject:forKey:", domains, STR("domains"));
+    // Flat copy at top level too, so older builds can still read the
+    // file as a plain settings dictionary.
+    MSG1(out, "addEntriesFromDictionary:", flat);
+    return out;
+}
 
 static void exportTap(id self, SEL _cmd, id sender) {
-    id dict = MSG1(defaults(), "persistentDomainForName:", bundleID());
-    if (!dict) dict = MSG0(CLS("NSDictionary"), "dictionary");
+    id dict = allSettingsExport();
     id data = ((id (*)(id, SEL, id, NSInteger, NSUInteger, id *))objc_msgSend)(
         CLS("NSPropertyListSerialization"), S("dataWithPropertyList:format:options:error:"),
         dict, (NSInteger)100, (NSUInteger)0, NULL);
@@ -312,11 +405,40 @@ static void didPick(id self, SEL _cmd, id picker, id urls) {
         return;
     }
     id d = defaults();
-    id keys = MSG0(dict, "allKeys");
+    // New format: restore each persistent domain into its own suite,
+    // then the merged flat settings into the standard defaults.
+    // Old format (flat dictionary, incl. old-name plists) falls through
+    // to the flat path below. Secret-looking keys are never imported.
+    id domains = MSG1(dict, "objectForKey:", STR("domains"));
+    if (domains && isKind(domains, "NSDictionary")) {
+        id names = MSG0(domains, "allKeys");
+        NSUInteger dc = ((NSUInteger (*)(id, SEL))objc_msgSend)(names, S("count"));
+        for (NSUInteger i = 0; i < dc; i++) {
+            id name = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(names, S("objectAtIndex:"), i);
+            id dom = MSG1(domains, "objectForKey:", name);
+            if (!isKind(name, "NSString") || !isKind(dom, "NSDictionary")) continue;
+            id suite = ((id (*)(id, SEL, id))objc_msgSend)(
+                MSG0(CLS("NSUserDefaults"), "alloc"), S("initWithSuiteName:"), name);
+            id target = suite ? suite : d;
+            id clean = filteredSettings(dom);
+            id ks = MSG0(clean, "allKeys");
+            NSUInteger kc = ((NSUInteger (*)(id, SEL))objc_msgSend)(ks, S("count"));
+            for (NSUInteger j = 0; j < kc; j++) {
+                id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(ks, S("objectAtIndex:"), j);
+                MSG2(target, "setObject:forKey:", MSG1(clean, "objectForKey:", k), k);
+            }
+            MSG0(target, "synchronize");
+        }
+    }
+    id flat = MSG1(dict, "objectForKey:", STR("settings"));
+    id source = (flat && isKind(flat, "NSDictionary")) ? flat : dict;
+    id clean = filteredSettings(source);
+    id keys = MSG0(clean, "allKeys");
     NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(keys, S("count"));
     for (NSUInteger i = 0; i < count; i++) {
         id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(keys, S("objectAtIndex:"), i);
-        MSG2(d, "setObject:forKey:", MSG1(dict, "objectForKey:", k), k);
+        if (strcmp(CSTR(k), "__YouTubeProSettingsVersion") == 0) continue;
+        MSG2(d, "setObject:forKey:", MSG1(clean, "objectForKey:", k), k);
     }
     MSG0(d, "synchronize");
     showAlert("設定を読み込みました。再起動で反映されます。");
@@ -802,6 +924,32 @@ static void myViewDidAppear(id self, SEL _cmd, BOOL animated) {
     MSG1(view, "bringSubviewToFront:", importBtn);
 }
 
+// ---------- YTGIFBar bundled GIF path ----------
+// YTGIFBar hardcodes /Library/Application Support/YTGIFBar/Pikatchu.gif
+// (jailbreak layout). Inside the app bundle the GIF ships at
+// Frameworks/YTGIFBar/Pikatchu.gif; redirect the exact hardcoded path.
+static id gifRedirectedPath(id path) {
+    if (!path || !isKind(path, "NSString")) return path;
+    if (strcmp(CSTR(path), "/Library/Application Support/YTGIFBar/Pikatchu.gif") != 0)
+        return path;
+    id bundlePath = MSG0(MSG0(CLS("NSBundle"), "mainBundle"), "bundlePath");
+    if (!bundlePath) return path;
+    return MSG1(bundlePath, "stringByAppendingPathComponent:",
+                STR("Frameworks/YTGIFBar/Pikatchu.gif"));
+}
+static id myDataWithContentsOfFile(id self, SEL _cmd, id path) {
+    return ((id (*)(id, SEL, id))objc_msgSend)(
+        self, S("ytpOrigDataWithContentsOfFile:"), gifRedirectedPath(path));
+}
+static id myImageWithContentsOfFile(id self, SEL _cmd, id path) {
+    return ((id (*)(id, SEL, id))objc_msgSend)(
+        self, S("ytpOrigImageWithContentsOfFile:"), gifRedirectedPath(path));
+}
+static BOOL myFileExistsAtPath(id self, SEL _cmd, id path) {
+    return ((BOOL (*)(id, SEL, id))objc_msgSend)(
+        self, S("ytpOrigFileExistsAtPath:"), gifRedirectedPath(path));
+}
+
 __attribute__((constructor))
 static void init(void) {
     Class handlerCls = objc_allocateClassPair(objc_getClass("NSObject"), "YTPAddOnHandler", 0);
@@ -855,6 +1003,14 @@ static void init(void) {
     swizzleClassMethod(objc_getClass("NSURL"), "URLWithString:relativeToURL:",
                        "ytpOrigURLWithString:relativeToURL:",
                        (IMP)myURLWithStringRelative, "@@:@@");
+    swizzleClassMethod(objc_getClass("NSData"), "dataWithContentsOfFile:",
+                       "ytpOrigDataWithContentsOfFile:",
+                       (IMP)myDataWithContentsOfFile, "@@:@");
+    swizzleClassMethod(objc_getClass("UIImage"), "imageWithContentsOfFile:",
+                       "ytpOrigImageWithContentsOfFile:",
+                       (IMP)myImageWithContentsOfFile, "@@:@");
+    swizzle(objc_getClass("NSFileManager"), "fileExistsAtPath:",
+            "ytpOrigFileExistsAtPath:", (IMP)myFileExistsAtPath, "c@:@");
     // The upstream dylib may already be loaded; if not, the late-hook
     // pass on first viewDidAppear installs this instead.
     installDownloadFormatHook();
@@ -912,6 +1068,39 @@ static void init(void) {
             for (int i = 0; onKeys[i]; i++)
                 MSG2(d, "setObject:forKey:", yes, STR(onKeys[i]));
             MSG2(d, "setObject:forKey:", yes, marker192);
+            MSG0(d, "synchronize");
+        }
+        // One-time seed (1.10.0): reset caption intervention to the
+        // stock path (mode = follow YouTube, no forced language, legacy
+        // always-on/disabled flags and the remembered user-off state
+        // cleared) after the caption loading failure report, and start
+        // the newly bundled MaxTube extras OFF so they cannot break
+        // home/playback. Everything can be changed again in settings.
+        id marker1100 = STR("YTP.Seeded1100");
+        if (!MSG1(d, "objectForKey:", marker1100)) {
+            id no = MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)NO);
+            id zero = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
+                CLS("NSNumber"), S("numberWithInteger:"), (NSInteger)0);
+            MSG2(d, "setObject:forKey:", zero,
+                 STR("YTKACE.Preference.Playback.CaptionsMode"));
+            MSG2(d, "setObject:forKey:", STR(""),
+                 STR("YTKACE.Preference.Playback.CaptionLanguage"));
+            const char *offKeys1100[] = {
+                "YTKACE.Preference.Playback.CaptionsAlwaysOn",
+                "YTKACE.Preference.Playback.CaptionsDisabled",
+                "YTKACE.State.CaptionsUserOff",
+                "YTUHDEnableSWVP9orSWAV1",
+                "YTVideoOverlay-YouMute-Enabled",
+                "YTVideoOverlay-YTUHDReloadButton-Enabled",
+                "YTGIFBarEnabled",
+                "ytgifbar.enabled",
+                NULL
+            };
+            for (int i = 0; offKeys1100[i]; i++)
+                MSG2(d, "setObject:forKey:", no, STR(offKeys1100[i]));
+            MSG2(d, "setObject:forKey:",
+                 MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)YES),
+                 marker1100);
             MSG0(d, "synchronize");
         }
     }
