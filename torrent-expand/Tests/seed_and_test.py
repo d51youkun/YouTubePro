@@ -203,9 +203,14 @@ class TrackerHandler(BaseHTTPRequestHandler):
         state["http_hits"] += 1
         # info_hash must arrive as exactly the original 20 bytes
         query = urllib.parse.urlsplit(self.path).query
-        params = dict(urllib.parse.parse_qsl(query, keep_blank_values=True))
-        got = urllib.parse.unquote_to_bytes(params.get("info_hash", ""))
-        peer_id = urllib.parse.unquote_to_bytes(params.get("peer_id", ""))
+        # Decode percent-escapes to raw bytes ourselves: parse_qsl would
+        # UTF-8-decode them lossily (replacement chars) first.
+        params = {}
+        for pair in query.split("&"):
+            k, _, v = pair.partition("=")
+            params[k] = urllib.parse.unquote_to_bytes(v)
+        got = params.get("info_hash", b"")
+        peer_id = params.get("peer_id", b"")
         raw_ok = all(b < 128 for b in self.path.encode("latin-1", "ignore"))
         if got == info_hash_holder["hash"] and len(peer_id) == 20 and raw_ok:
             state["http_info_hash_ok"] = True
