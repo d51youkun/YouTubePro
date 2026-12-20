@@ -1,0 +1,121 @@
+name: TorrentExpand build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [file-expand-build]
+    paths:
+      - "torrent-expand/**"
+      - ".github/workflows/torrent-expand.yml"
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build macOS test harness and run engine tests
+        run: |
+          set -o pipefail
+          cd torrent-expand
+          if ! swiftc -O -framework CryptoKit -lcompression \
+              ios/TorrentExpand/Engine.swift Tests/main.swift \
+              -o /tmp/harness 2>&1 | tee /tmp/harness-build.log; then
+            echo "::error title=harness build failed::$(tail -n 60 /tmp/harness-build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+          if ! python3 Tests/seed_and_test.py /tmp/torrent-test /tmp/harness 2>&1 | tee /tmp/test.log; then
+            echo "::error title=engine test failed::$(tail -n 80 /tmp/test.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+          grep -E "ALL_TESTS_OK|DOWNLOAD_COMPLETE|SEED_BACK_OK|FILE_OK|ZIP_VERIFY_OK|INFO_HASH_OK|PERCENT_OK|DHT_OK|PEX_OK" /tmp/test.log >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Build unsigned IPA
+        run: |
+          set -o pipefail
+          if ! bash torrent-expand/ios/build_ipa.sh build 2>&1 | tee /tmp/build.log; then
+            echo "::error title=build failed::$(tail -n 80 /tmp/build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+
+      - name: Verify IPA contents
+        run: |
+          set -euo pipefail
+          cd torrent-expand/ios/build
+          unzip -l TorrentExpand.ipa
+          rm -rf verify && mkdir verify
+          unzip -q TorrentExpand.ipa -d verify
+          APP="verify/Payload/TorrentExpand.app"
+          test -x "$APP/TorrentExpand"
+          test -f "$APP/AppIcon1024.png"
+          plutil -p "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | grep -x 'com.d51youkun.torrentexpand'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -x '1.1.0'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -x '3'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist" | grep -x 'Torrent展開'
+          file "$APP/TorrentExpand"
+
+      - name: Upload IPA to kuku.lu and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          IPA="torrent-expand/ios/build/TorrentExpand.ipa"
+          SIZE=$(stat -f%z "$IPA")
+          SHA=$(shasum -a 256 "$IPA" | awk '{print $1}')
+          echo "size=$SIZE sha256=$SHA"
+          UPLOAD_LOG=$(python3 torrent-expand/tools/kukulu_upload.py "$IPA" 2>&1) || {
+            echo "$UPLOAD_LOG"
+            echo "::error title=kuku upload failed::$(echo "$UPLOAD_LOG" | tail -n 20 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          }
+          echo "$UPLOAD_LOG"
+          KUKU_URL=$(echo "$UPLOAD_LOG" | grep '^DOWNLOAD_URL:' | awk '{print $2}')
+          KUKU_HASH=$(echo "$UPLOAD_LOG" | grep '^HASH:' | awk '{print $2}')
+          echo "kuku_url=$KUKU_URL hash=$KUKU_HASH"
+          NOTES="Torrent展開 1.1.0 (build 3、未署名IPA)
+
+          .torrentインポート→ダウンロード→中身の種別ごとに開くアプリ。
+          動画タップでシェア、zip/IPAはアプリ内展開、画像/音声/PDFはプレビュー・再生＋シェア。
+          マグネットリンクは未対応（DHT/PEX対応、privateでは無効）。
+          1.1.0: トラッカー応答が読めない問題を修正（info_hashのパーセント
+          エンコード不良）。全トラッカーへannounce、トラッカーごとの状態表示、
+          DHT（BEP5）とPEX（BEP10/11）を追加（privateでは無効）。
+          1.0.1: .torrent選択時に「開く」が押せない問題を修正。
+
+          IPAサイズ: ${SIZE} バイト
+          SHA256: ${SHA}
+          kuku.lu: ${KUKU_URL}
+          kuku_hash: ${KUKU_HASH}
+
+          CI検証: ローカルHTTP/UDPトラッカー＋Pythonシーダーから実ダウンロード完了、
+          info_hash一致・gzip応答・DHTのみでのダウンロード・PEX受信も確認（ALL_TESTS_OK）。
+          実機未確認。"
+          echo "$NOTES" >> "$GITHUB_STEP_SUMMARY"
+          TAG="torrent-expand-v1.1.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$IPA" \
+              --title "Torrent展開 1.1.0" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
+
+      - name: Report failure log as issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo '```'
+            tail -n 120 /tmp/harness-build.log 2>/dev/null || true
+            tail -n 120 /tmp/test.log 2>/dev/null || true
+            tail -n 120 /tmp/build.log 2>/dev/null || true
+            echo '```'
+          } > /tmp/failure.md
+          gh issue create --title "TorrentExpand CI failure $GITHUB_RUN_ID" --body-file /tmp/failure.md || true
