@@ -42,18 +42,37 @@ jobs:
           VERSION_OVERRIDE: ${{ inputs.version }}
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, sys
+          import json, os, re, subprocess, sys
           state = json.load(open('upstream-state.json'))
           force = os.environ.get('FORCE') == 'true'
           upstream = os.environ['UPSTREAM_VERSION']
-          latest = subprocess.run(['gh', 'release', 'view', '--json', 'tagName,body'],
+          # Only vX.Y.Z tags are YouTubePro releases. Other releases in this
+          # repo (e.g. torrent-expand-v1.1.0) must not be read as a version.
+          listing = subprocess.run(
+              ['gh', 'release', 'list', '--limit', '100',
+               '--json', 'tagName,isDraft,isPrerelease'],
+              capture_output=True, text=True)
+          candidates = []
+          if listing.returncode == 0:
+              for r in json.loads(listing.stdout):
+                  m = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', r.get('tagName', ''))
+                  if m and not r.get('isDraft') and not r.get('isPrerelease'):
+                      candidates.append((tuple(map(int, m.groups())), r['tagName']))
+          if not candidates:
+              print('no vX.Y.Z release yet; skip')
+              open(os.environ['GITHUB_OUTPUT'], 'a').write('build=false\n')
+              sys.exit(0)
+          candidates.sort()
+          base_tag_name = candidates[-1][1]
+          latest = subprocess.run(['gh', 'release', 'view', base_tag_name,
+                                   '--json', 'tagName,body'],
                                   capture_output=True, text=True)
           if latest.returncode != 0:
-              print('no release yet; skip')
+              print(f'could not read release {base_tag_name}; skip')
               open(os.environ['GITHUB_OUTPUT'], 'a').write('build=false\n')
               sys.exit(0)
           rel = json.loads(latest.stdout)
-          tag = rel['tagName'].lstrip('v')
+          tag = rel['tagName'][1:]
           parts = [int(x) for x in tag.split('.')]
           if parts < [1, 9, 0]:
               print(f'latest release {tag} predates the new base; skip')
