@@ -22,8 +22,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
-    runs-on: macos-latest
+  check:
+    # Upstream check + build decision only need python3/gh, so run them on
+    # ubuntu. Previously every 6h run queued for a macOS runner even when
+    # there was nothing to build, and queued runs were cancelled after
+    # ~15 minutes (2026-12-23/24). macOS is now requested only on a build.
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      version: ${{ steps.decide.outputs.version }}
+      base_tag: ${{ steps.decide.outputs.base_tag }}
+      upstream_version: ${{ steps.upstream.outputs.version }}
+      upstream_url: ${{ steps.upstream.outputs.url }}
+      upstream_size: ${{ steps.upstream.outputs.size }}
+      youtube_version: ${{ steps.upstream.outputs.youtube_version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -93,43 +105,46 @@ jobs:
           print(f'building YouTubePro {version} from base v{tag}, upstream {upstream}')
           PY
 
+  update:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
       - name: Download upstream IPA and previous release IPA
-        if: steps.decide.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL -o upstream.ipa '${{ steps.upstream.outputs.url }}'
-          test "$(stat -f%z upstream.ipa)" = '${{ steps.upstream.outputs.size }}'
-          gh release download '${{ steps.decide.outputs.base_tag }}' --pattern '*.ipa' --output extras.ipa
+          curl -fsSL -o upstream.ipa '${{ needs.check.outputs.upstream_url }}'
+          test "$(stat -f%z upstream.ipa)" = '${{ needs.check.outputs.upstream_size }}'
+          gh release download '${{ needs.check.outputs.base_tag }}' --pattern '*.ipa' --output extras.ipa
           ls -lh upstream.ipa extras.ipa
 
       - name: Compile add-on dylib
-        if: steps.decide.outputs.build == 'true'
         # Canonical build (same script as local builds); it also runs
         # tools/verify_addon.py so a mis-linked add-on fails here.
         run: bash tools/compile_addon.sh YouTubeProAddOn.dylib
 
       - name: Build IPA
-        if: steps.decide.outputs.build == 'true'
         run: |
-          YT_VER='${{ steps.upstream.outputs.youtube_version }}'
+          YT_VER='${{ needs.check.outputs.youtube_version }}'
           echo "YT_VER=$YT_VER" >> "$GITHUB_ENV"
           python3 tools/build_youtubepro.py \
             --base-ipa upstream.ipa \
             --extras-from extras.ipa \
             --addon-dylib YouTubeProAddOn.dylib \
-            --version '${{ steps.decide.outputs.version }}' \
-            --upstream-version '${{ steps.upstream.outputs.version }}' \
-            --out "YouTubePro_${YT_VER}_${{ steps.decide.outputs.version }}.ipa" \
+            --version '${{ needs.check.outputs.version }}' \
+            --upstream-version '${{ needs.check.outputs.upstream_version }}' \
+            --out "YouTubePro_${YT_VER}_${{ needs.check.outputs.version }}.ipa" \
             | tee build-report.json
 
       - name: Create release
-        if: steps.decide.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > release-notes.md <<EOF
-          YouTubePro ${{ steps.decide.outputs.version }}（YouTube ${YT_VER}）
+          YouTubePro ${{ needs.check.outputs.version }}（YouTube ${YT_VER}）
 
           - 日本語向け版です。設定・ダウンロード・拡張機能は日本語表示です
           - 無料で利用できます。ライセンス認証はありません
@@ -142,28 +157,27 @@ jobs:
           - YouTubeを開いている間、Dynamic Islandに再生情報は出ません
           - 土台はMITライセンスのオープンソースです（LICENSE / THIRD_PARTY_NOTICES.md 参照）
 
-          <!-- upstream-version: ${{ steps.upstream.outputs.version }} -->
+          <!-- upstream-version: ${{ needs.check.outputs.upstream_version }} -->
           EOF
-          gh release create 'v${{ steps.decide.outputs.version }}' \
-            "YouTubePro_${YT_VER}_${{ steps.decide.outputs.version }}.ipa" \
-            --title 'YouTubePro ${{ steps.decide.outputs.version }}' \
+          gh release create 'v${{ needs.check.outputs.version }}' \
+            "YouTubePro_${YT_VER}_${{ needs.check.outputs.version }}.ipa" \
+            --title 'YouTubePro ${{ needs.check.outputs.version }}' \
             --notes-file release-notes.md
 
       - name: Update state file
-        if: steps.decide.outputs.build == 'true'
         run: |
           python3 - <<'PY'
           import json
           state = json.load(open('upstream-state.json'))
-          state['upstream_version'] = '${{ steps.upstream.outputs.version }}'
-          state['youtubepro_version'] = '${{ steps.decide.outputs.version }}'
-          state['youtube_version'] = '${{ steps.upstream.outputs.youtube_version }}'
+          state['upstream_version'] = '${{ needs.check.outputs.upstream_version }}'
+          state['youtubepro_version'] = '${{ needs.check.outputs.version }}'
+          state['youtube_version'] = '${{ needs.check.outputs.youtube_version }}'
           json.dump(state, open('upstream-state.json', 'w'), indent=2)
           open('upstream-state.json', 'a').write('\n')
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add upstream-state.json
-          git commit -m 'Update upstream state to ${{ steps.upstream.outputs.version }}' || exit 0
+          git commit -m 'Update upstream state to ${{ needs.check.outputs.upstream_version }}' || exit 0
           git pull --rebase origin main
           git push origin main
