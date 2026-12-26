@@ -11,8 +11,12 @@
 //   0.25 / 1.0 / 3 / 5 / 10
 // - Holds Now Playing info back while the app is active so the Dynamic
 //   Island stays empty while YouTube is open (restored on resign active)
-// - Seeds: downloads auto-add to Photos, Shorts Ask/Save/Remix hidden,
-//   Premium promos hidden
+// - Seeds: video downloads auto-add to Photos, Shorts Ask/Save/Remix
+//   hidden, Premium promos hidden
+// - Audio downloads (1.10.3): pure AAC/m4a (no video track, no artwork
+//   video conversion, never Photos); first audio download asks for a
+//   Files folder (UIDocumentPicker) and later downloads auto-save
+//   there via a security-scoped bookmark. Video stays Photos.
 // - Download formats are limited to Photos-compatible ones
 //   (H.264/HEVC video + AAC audio in mp4; VP9/AV1/Opus/webm excluded)
 // The upstream tweak is free/open-source (MIT); license texts are kept in
@@ -299,6 +303,10 @@ static BOOL isSecretKey(id key) {
         "session", "auth", "apikey", "api_key", "privatekey", NULL
     };
     for (int i = 0; bad[i]; i++) if (strstr(t, bad[i])) return YES;
+    // Audio save folder bookmark/name are device-specific (1.10.3):
+    // never export or import them, so a plist from another device
+    // cannot break this device's folder access.
+    if (strstr(t, "audiofolder")) return YES;
     if (strncmp(t, "apple", 5) == 0) return YES;
     if (strncmp(t, "ns", 2) == 0 && strstr(t, "domain")) return YES;
     return NO;
@@ -391,7 +399,10 @@ static void importTap(id self, SEL _cmd, id sender) {
     MSG1(picker, "setDelegate:", gHandler);
     MSG3(gVC, "presentViewController:animated:completion:", picker, (id)(NSInteger)YES, NULL);
 }
+static BOOL audioFolderDidPick(id urls); // defined with audio folder code below
+static void audioFolderPickerCancelled(void);
 static void didPick(id self, SEL _cmd, id picker, id urls) {
+    if (audioFolderDidPick(urls)) return;
     id url = MSG0(urls, "firstObject");
     if (!url) return;
     BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(url, S("startAccessingSecurityScopedResource"));
@@ -753,6 +764,537 @@ static void installDownloadFormatHook(void) {
                        "ytpOrigStreamOptions:", (IMP)myStreamOptions, "@@:@");
 }
 
+// ---------- audio downloads: Files folder, pure m4a (1.10.3) ----------
+// User instruction: audio goes to a folder chosen first in the Files
+// app and auto-saves there afterwards; video stays Photos. Also
+// reported: audio-only downloads contained video. Root cause in the
+// upstream coordinator: with AudioSaveLocation = Photos (our 1.9.2
+// seed), an audio-only job gets savesToPhotos=YES and
+// prepareForPhotosJob: converts the m4a into an artwork video
+// (videoFromAudioURL:) for Photos import -- that is the video track
+// the user saw. The audio stream itself is audio-only: completeJob:
+// remuxes only the audio URL to m4a (videoURL is ignored for
+// audioOnly jobs) in both SABR and Direct paths.
+//
+// Fix, all in the add-on so auto-update rebuilds keep it:
+// - resolveAudioDestinationFromView:then: and the audio branch of
+//   resolvePlaylistDestinationFromView:audioOnly:then: are replaced:
+//   they never consult AudioSaveLocation (a leftover Photos seed is
+//   overridden), never set savesToPhotos/sharesFile, and when no
+//   folder is stored yet they present a folder picker first, then
+//   run the continuation. Cancelling proceeds with the download
+//   kept in the in-app library only (file is not lost, not Photos),
+//   and the next audio download asks again.
+// - enqueueDownloadForResponse:... forces savesToPhotos/sharesFile
+//   off for audioOnly jobs (playlist queue path).
+// - saveCompletedURL:job:extension: for audioOnly jobs forces the
+//   job flags off and copies the finished m4a (before upstream
+//   metadata/artwork embedding touches the library copy) into the
+//   chosen folder. If no folder is stored and the destination hooks
+//   were bypassed, the picker is shown at completion instead and
+//   the original save is delayed until it resolves.
+// - prepareForPhotosJob:/deliverToPhotosJob: are guarded so an
+//   audioOnly job can never enter the artwork-video conversion or
+//   Photos delivery even if some other path sets the flag.
+// - The chosen folder is kept as a security-scoped bookmark plus a
+//   display name in defaults (YTP.AudioFolderBookmark/Name). Those
+//   keys are excluded from plist export/import (device-specific).
+//   A stale/invalid bookmark is dropped and the picker is shown
+//   again on the next audio download.
+// - Settings pages get an "音声フォルダ" button (current folder
+//   name under the label) to re-choose at any time.
+// The picker is a plain UIKit UIDocumentPickerViewController
+// presented from the top view controller (no SwiftUI), which is the
+// form that opens inside a container host; if no presenter exists
+// the download still proceeds to the library.
+extern void *_Block_copy(const void *);
+extern void _Block_release(const void *);
+extern void NSLog(id format, ...);
+extern void *dlopen(const char *, int);
+typedef struct {
+    void *isa;
+    int flags;
+    int reserved;
+    void *invoke;
+} YTPBlockLayout;
+static void invokeVoidBlock(void *block) {
+    if (!block) return;
+    void (*invoke)(void *) = (void (*)(void *))((YTPBlockLayout *)block)->invoke;
+    if (invoke) invoke(block);
+}
+static void invokePlaylistHandler(void *block, BOOL photos, BOOL share) {
+    if (!block) return;
+    void (*invoke)(void *, BOOL, BOOL) =
+        (void (*)(void *, BOOL, BOOL))((YTPBlockLayout *)block)->invoke;
+    if (invoke) invoke(block, photos, share);
+}
+static void invokeURLHandler(void *block, id url) {
+    if (!block) return;
+    void (*invoke)(void *, id) =
+        (void (*)(void *, id))((YTPBlockLayout *)block)->invoke;
+    if (invoke) invoke(block, url);
+}
+
+static BOOL gAudioPickerActive = NO;
+static int gAudioPendingKind = 0; // 0 none, 1 continuation, 2 playlist, 3 saveCompleted
+static void *gAudioPendingBlock = NULL;
+static id gAudioPendingCoordinator = NULL;
+static id gAudioPendingJob = NULL;
+static id gAudioPendingURL = NULL;
+static id gAudioPendingExt = NULL;
+static BOOL gAudioPendingPicked = NO;
+static BOOL gAudioPromptDeclined = NO;
+
+static id topViewController(void) {
+    id app = MSG0(CLS("UIApplication"), "sharedApplication");
+    if (!app) return NULL;
+    id window = NULL;
+    if (responds(app, "keyWindow")) window = MSG0(app, "keyWindow");
+    if (!window && responds(app, "windows")) {
+        id windows = MSG0(app, "windows");
+        NSUInteger n = windows ?
+            ((NSUInteger (*)(id, SEL))objc_msgSend)(windows, S("count")) : 0;
+        for (NSUInteger i = 0; i < n; i++) {
+            id w = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+                windows, S("objectAtIndex:"), i);
+            if (((BOOL (*)(id, SEL))objc_msgSend)(w, S("isKeyWindow"))) {
+                window = w;
+                break;
+            }
+            if (!window) window = w;
+        }
+    }
+    id vc = window ? MSG0(window, "rootViewController") : NULL;
+    while (vc) {
+        id presented = MSG0(vc, "presentedViewController");
+        if (!presented) break;
+        vc = presented;
+    }
+    return vc;
+}
+static void showAlertTop(const char *msg) {
+    id vc = topViewController();
+    if (!vc) vc = gVC;
+    if (!vc) return;
+    id alert = MSG3(CLS("UIAlertController"),
+                    "alertControllerWithTitle:message:preferredStyle:",
+                    STR("YouTubePro"), STR(msg), (id)(NSInteger)1);
+    id ok = MSG3(CLS("UIAlertAction"), "actionWithTitle:style:handler:",
+                 STR("OK"), (id)(NSInteger)0, NULL);
+    MSG1(alert, "addAction:", ok);
+    MSG3(vc, "presentViewController:animated:completion:",
+         alert, (id)(NSInteger)YES, NULL);
+}
+
+static id audioFolderBookmarkData(void) {
+    return MSG1(defaults(), "objectForKey:", STR("YTP.AudioFolderBookmark"));
+}
+static id audioFolderDisplayName(void) {
+    id name = MSG1(defaults(), "objectForKey:", STR("YTP.AudioFolderName"));
+    return isKind(name, "NSString") && strlen(CSTR(name)) > 0 ? name : NULL;
+}
+static void clearAudioFolder(void) {
+    id d = defaults();
+    MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderBookmark"));
+    MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderName"));
+    MSG0(d, "synchronize");
+}
+static BOOL saveAudioFolder(id url) {
+    if (!url) return NO;
+    BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(
+        url, S("startAccessingSecurityScopedResource"));
+    // NSURLBookmarkCreationWithSecurityScope = 1 << 11. Try it first
+    // (needed for picker folders on some iOS versions), fall back to
+    // a plain bookmark.
+    id data = ((id (*)(id, SEL, NSUInteger, id, id, id *))objc_msgSend)(
+        url, S("bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:"),
+        (NSUInteger)(1 << 11), NULL, NULL, NULL);
+    if (!data)
+        data = ((id (*)(id, SEL, NSUInteger, id, id, id *))objc_msgSend)(
+            url, S("bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:"),
+            (NSUInteger)0, NULL, NULL, NULL);
+    id name = MSG0(url, "lastPathComponent");
+    if (access) MSG0(url, "stopAccessingSecurityScopedResource");
+    if (!data) return NO;
+    id d = defaults();
+    MSG2(d, "setObject:forKey:", data, STR("YTP.AudioFolderBookmark"));
+    if (name) MSG2(d, "setObject:forKey:", name, STR("YTP.AudioFolderName"));
+    MSG0(d, "synchronize");
+    return YES;
+}
+// Resolved folder URL, or NULL when unset/invalid (invalid stored
+// bookmarks are cleared so the next audio download re-asks).
+static id resolvedAudioFolderURL(void) {
+    id data = audioFolderBookmarkData();
+    if (!data || !isKind(data, "NSData")) return NULL;
+    BOOL stale = NO;
+    // NSURLBookmarkResolutionWithSecurityScope = 1 << 10.
+    id url = ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
+        CLS("NSURL"),
+        S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
+        data, (NSUInteger)(1 << 10), NULL, &stale, NULL);
+    if (!url)
+        url = ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
+            CLS("NSURL"),
+            S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
+            data, (NSUInteger)0, NULL, &stale, NULL);
+    if (!url) { clearAudioFolder(); return NULL; }
+    BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(
+        url, S("startAccessingSecurityScopedResource"));
+    BOOL isDir = NO;
+    BOOL exists = ((BOOL (*)(id, SEL, id, BOOL *))objc_msgSend)(
+        MSG0(CLS("NSFileManager"), "defaultManager"),
+        S("fileExistsAtPath:isDirectory:"), MSG0(url, "path"), &isDir);
+    if (exists && isDir && stale) saveAudioFolder(url);
+    if (access) MSG0(url, "stopAccessingSecurityScopedResource");
+    if (!exists || !isDir) { clearAudioFolder(); return NULL; }
+    return url;
+}
+static BOOL presentAudioFolderPicker(void) {
+    id vc = topViewController();
+    if (!vc) vc = gVC;
+    if (!vc) return NO;
+    id picker = NULL;
+    if (!objc_getClass("UTType"))
+        dlopen("/System/Library/Frameworks/UniformTypeIdentifiers.framework/"
+               "UniformTypeIdentifiers", 1);
+    Class uttype = objc_getClass("UTType");
+    if (uttype) {
+        id folderType = MSG1((id)uttype, "typeWithIdentifier:", STR("public.folder"));
+        if (folderType) {
+            id types = MSG1(CLS("NSArray"), "arrayWithObject:", folderType);
+            picker = ((id (*)(id, SEL, id, BOOL))objc_msgSend)(
+                MSG0(CLS("UIDocumentPickerViewController"), "alloc"),
+                S("initForOpeningContentTypes:asCopy:"), types, NO);
+        }
+    }
+    if (!picker) {
+        id types = MSG1(CLS("NSArray"), "arrayWithObject:", STR("public.folder"));
+        picker = ((id (*)(id, SEL, id, NSInteger))objc_msgSend)(
+            MSG0(CLS("UIDocumentPickerViewController"), "alloc"),
+            S("initWithDocumentTypes:inMode:"), types, (NSInteger)0);
+    }
+    if (!picker) return NO;
+    if (responds(picker, "setAllowsMultipleSelection:"))
+        MSG1(picker, "setAllowsMultipleSelection:", (id)(NSInteger)NO);
+    MSG1(picker, "setDelegate:", gHandler);
+    gAudioPickerActive = YES;
+    MSG3(vc, "presentViewController:animated:completion:",
+         picker, (id)(NSInteger)YES, NULL);
+    return YES;
+}
+
+static BOOL audioFileHasVideoTrack(id url) {
+    if (!objc_getClass("AVURLAsset"))
+        dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", 1);
+    Class assetCls = objc_getClass("AVURLAsset");
+    if (!assetCls || !url) return NO;
+    id asset = MSG2((id)assetCls, "URLAssetWithURL:options:", url, NULL);
+    if (!asset || !responds(asset, "tracksWithMediaType:")) return NO;
+    id tracks = MSG1(asset, "tracksWithMediaType:", STR("vide"));
+    NSUInteger n = tracks ?
+        ((NSUInteger (*)(id, SEL))objc_msgSend)(tracks, S("count")) : 0;
+    return n > 0;
+}
+static id safeAudioFilename(id title) {
+    id name = isKind(title, "NSString") && strlen(CSTR(title)) > 0
+        ? title : STR("YouTube Audio");
+    const char *bad[] = {"/", "\\", ":", "?", "%", "*", "|", "\"", "<", ">", NULL};
+    for (int i = 0; bad[i]; i++)
+        name = MSG2(name, "stringByReplacingOccurrencesOfString:withString:",
+                    STR(bad[i]), STR("-"));
+    if (((NSUInteger (*)(id, SEL))objc_msgSend)(name, S("length")) > 120)
+        name = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+            name, S("substringToIndex:"), (NSUInteger)120);
+    return name;
+}
+// Copy the finished audio file into the chosen folder. Returns YES
+// when copied; on any failure the library copy remains (the caller
+// always runs the original save), so the file is never lost.
+static BOOL copyAudioToFolder(id sourceURL, id job) {
+    id folder = resolvedAudioFolderURL();
+    if (!folder || !sourceURL) return NO;
+    if (audioFileHasVideoTrack(sourceURL)) {
+        NSLog(STR("YouTubePro: audio file unexpectedly has a video track; "
+                  "not copying to audio folder"));
+        showAlertTop("音声ファイルに映像トラックが含まれていたため、"
+                     "フォルダへは保存せずライブラリに残しました。");
+        return NO;
+    }
+    BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(
+        folder, S("startAccessingSecurityScopedResource"));
+    id fm = MSG0(CLS("NSFileManager"), "defaultManager");
+    id title = job && responds(job, "title") ? MSG0(job, "title") : NULL;
+    id base = safeAudioFilename(title);
+    id dest = MSG1(folder, "URLByAppendingPathComponent:",
+                   MSG1(base, "stringByAppendingString:", STR(".m4a")));
+    NSInteger suffix = 2;
+    while (((BOOL (*)(id, SEL, id))objc_msgSend)(
+               fm, S("fileExistsAtPath:"), MSG0(dest, "path"))) {
+        id numbered = ((id (*)(id, SEL, id, id, NSInteger))objc_msgSend)(
+            CLS("NSString"), S("stringWithFormat:"), STR("%@ %ld.m4a"),
+            base, suffix++);
+        dest = MSG1(folder, "URLByAppendingPathComponent:", numbered);
+    }
+    BOOL ok = ((BOOL (*)(id, SEL, id, id, id *))objc_msgSend)(
+        fm, S("copyItemAtURL:toURL:error:"), sourceURL, dest, NULL);
+    if (access) MSG0(folder, "stopAccessingSecurityScopedResource");
+    if (!ok)
+        showAlertTop("音声の保存先フォルダへコピーできませんでした。"
+                     "ファイルはライブラリに残っています。");
+    return ok;
+}
+
+static void clearAudioPending(void) {
+    if (gAudioPendingBlock) _Block_release(gAudioPendingBlock);
+    gAudioPendingBlock = NULL;
+    if (gAudioPendingCoordinator) MSG0(gAudioPendingCoordinator, "release");
+    if (gAudioPendingJob) MSG0(gAudioPendingJob, "release");
+    if (gAudioPendingURL) MSG0(gAudioPendingURL, "release");
+    if (gAudioPendingExt) MSG0(gAudioPendingExt, "release");
+    gAudioPendingCoordinator = NULL;
+    gAudioPendingJob = NULL;
+    gAudioPendingURL = NULL;
+    gAudioPendingExt = NULL;
+    gAudioPendingKind = 0;
+}
+// Runs after the picker has dismissed (scheduled from didPick/cancel)
+// so continuations that present their own sheets do not collide with
+// the picker dismissal.
+static void finishPendingAudioPick(id self, SEL _cmd, id arg) {
+    int kind = gAudioPendingKind;
+    void *block = gAudioPendingBlock;
+    id coordinator = gAudioPendingCoordinator;
+    id job = gAudioPendingJob;
+    id url = gAudioPendingURL;
+    id ext = gAudioPendingExt;
+    BOOL picked = gAudioPendingPicked;
+    gAudioPendingKind = 0;
+    gAudioPendingBlock = NULL;
+    gAudioPendingCoordinator = NULL;
+    gAudioPendingJob = NULL;
+    gAudioPendingURL = NULL;
+    gAudioPendingExt = NULL;
+    if (kind == 1) {
+        invokeVoidBlock(block);
+    } else if (kind == 2) {
+        invokePlaylistHandler(block, NO, NO);
+    } else if (kind == 3) {
+        if (picked) copyAudioToFolder(url, job);
+        if (coordinator && responds(coordinator, "ytpOrigSaveCompletedURL:job:extension:"))
+            ((void (*)(id, SEL, id, id, id))objc_msgSend)(
+                coordinator, S("ytpOrigSaveCompletedURL:job:extension:"),
+                url, job, ext);
+    } else if (picked) {
+        // Settings-page re-choose: confirm the new folder by name.
+        id name = audioFolderDisplayName();
+        if (name) {
+            id msg = MSG1(STR("音声の保存先フォルダ: "),
+                          "stringByAppendingString:", name);
+            // showAlertTop takes a C string; the name is UTF-8 safe.
+            showAlertTop(CSTR(msg));
+        }
+    }
+    if (block) _Block_release(block);
+    if (coordinator) MSG0(coordinator, "release");
+    if (job) MSG0(job, "release");
+    if (url) MSG0(url, "release");
+    if (ext) MSG0(ext, "release");
+}
+static void scheduleFinishPendingAudioPick(BOOL picked) {
+    gAudioPendingPicked = picked;
+    ((void (*)(id, SEL, SEL, id, double))objc_msgSend)(
+        gHandler, S("performSelector:withObject:afterDelay:"),
+        S("ytpFinishPendingAudioPick:"), NULL, 0.35);
+}
+static BOOL audioFolderDidPick(id urls) {
+    if (!gAudioPickerActive) return NO;
+    gAudioPickerActive = NO;
+    id url = urls ? MSG0(urls, "firstObject") : NULL;
+    BOOL saved = url ? saveAudioFolder(url) : NO;
+    if (!saved && gAudioPendingKind == 0)
+        showAlertTop("フォルダを保存できませんでした。");
+    if (!saved && gAudioPendingKind != 0) gAudioPromptDeclined = YES;
+    scheduleFinishPendingAudioPick(saved);
+    return YES;
+}
+static void audioFolderPickerCancelled(void) {
+    if (!gAudioPickerActive) return;
+    gAudioPickerActive = NO;
+    if (gAudioPendingKind != 0) gAudioPromptDeclined = YES;
+    scheduleFinishPendingAudioPick(NO);
+}
+static void audioFolderTap(id self, SEL _cmd, id sender) {
+    clearAudioPending();
+    if (!presentAudioFolderPicker())
+        showAlertTop("フォルダ選択を開けませんでした。");
+}
+
+static void setPendingDestinationFlags(id coordinator) {
+    if (responds(coordinator, "setPendingSavesToPhotos:"))
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(
+            coordinator, S("setPendingSavesToPhotos:"), NO);
+    if (responds(coordinator, "setPendingSharesFile:"))
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(
+            coordinator, S("setPendingSharesFile:"), NO);
+}
+static void myResolveAudioDestination(id self, SEL _cmd, id sourceView,
+                                      void *continuation) {
+    setPendingDestinationFlags(self);
+    if (resolvedAudioFolderURL()) {
+        gAudioPromptDeclined = NO;
+        invokeVoidBlock(continuation);
+        return;
+    }
+    clearAudioPending();
+    gAudioPendingKind = 1;
+    gAudioPendingBlock = continuation ? _Block_copy(continuation) : NULL;
+    if (!presentAudioFolderPicker()) {
+        // No presenter (container quirk): proceed to the library so
+        // the download is not lost; next time asks again.
+        gAudioPromptDeclined = YES;
+        void *block = gAudioPendingBlock;
+        gAudioPendingBlock = NULL;
+        gAudioPendingKind = 0;
+        invokeVoidBlock(block);
+        if (block) _Block_release(block);
+    }
+}
+static void myResolvePlaylistDestination(id self, SEL _cmd, id sourceView,
+                                         BOOL audioOnly, void *handler) {
+    if (!audioOnly) {
+        ((void (*)(id, SEL, id, BOOL, void *))objc_msgSend)(
+            self, S("ytpOrigResolvePlaylistDestination:audioOnly:then:"),
+            sourceView, audioOnly, handler);
+        return;
+    }
+    if (resolvedAudioFolderURL()) {
+        gAudioPromptDeclined = NO;
+        invokePlaylistHandler(handler, NO, NO);
+        return;
+    }
+    clearAudioPending();
+    gAudioPendingKind = 2;
+    gAudioPendingBlock = handler ? _Block_copy(handler) : NULL;
+    if (!presentAudioFolderPicker()) {
+        gAudioPromptDeclined = YES;
+        void *block = gAudioPendingBlock;
+        gAudioPendingBlock = NULL;
+        gAudioPendingKind = 0;
+        invokePlaylistHandler(block, NO, NO);
+        if (block) _Block_release(block);
+    }
+}
+static BOOL myEnqueueDownload(id self, SEL _cmd, id response,
+                              NSInteger quality, BOOL audioOnly,
+                              BOOL savesToPhotos, BOOL sharesFile) {
+    if (audioOnly) { savesToPhotos = NO; sharesFile = NO; }
+    return ((BOOL (*)(id, SEL, id, NSInteger, BOOL, BOOL, BOOL))objc_msgSend)(
+        self, S("ytpOrigEnqueueDownload:quality:audioOnly:savesToPhotos:sharesFile:"),
+        response, quality, audioOnly, savesToPhotos, sharesFile);
+}
+static BOOL jobIsAudioOnly(id job) {
+    return job && responds(job, "audioOnly") &&
+        ((BOOL (*)(id, SEL))objc_msgSend)(job, S("audioOnly"));
+}
+static void forceJobAudioFlags(id job) {
+    if (responds(job, "setSavesToPhotos:"))
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(job, S("setSavesToPhotos:"), NO);
+    if (responds(job, "setSharesFile:"))
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(job, S("setSharesFile:"), NO);
+}
+static void mySaveCompletedURL(id self, SEL _cmd, id url, id job, id ext) {
+    if (!jobIsAudioOnly(job)) {
+        ((void (*)(id, SEL, id, id, id))objc_msgSend)(
+            self, S("ytpOrigSaveCompletedURL:job:extension:"), url, job, ext);
+        return;
+    }
+    forceJobAudioFlags(job);
+    if (resolvedAudioFolderURL()) {
+        copyAudioToFolder(url, job);
+        ((void (*)(id, SEL, id, id, id))objc_msgSend)(
+            self, S("ytpOrigSaveCompletedURL:job:extension:"), url, job, ext);
+        return;
+    }
+    if (gAudioPromptDeclined) {
+        // User cancelled the folder picker at download start: keep
+        // this file in the library only, ask again next download.
+        gAudioPromptDeclined = NO;
+        ((void (*)(id, SEL, id, id, id))objc_msgSend)(
+            self, S("ytpOrigSaveCompletedURL:job:extension:"), url, job, ext);
+        return;
+    }
+    // Destination hooks were bypassed: ask now, delay the original
+    // save until the picker resolves so the temp file stays put.
+    clearAudioPending();
+    gAudioPendingKind = 3;
+    gAudioPendingCoordinator = MSG0(self, "retain");
+    gAudioPendingJob = MSG0(job, "retain");
+    gAudioPendingURL = MSG0(url, "retain");
+    gAudioPendingExt = ext ? MSG0(ext, "retain") : NULL;
+    if (!presentAudioFolderPicker()) {
+        clearAudioPending();
+        ((void (*)(id, SEL, id, id, id))objc_msgSend)(
+            self, S("ytpOrigSaveCompletedURL:job:extension:"), url, job, ext);
+    }
+}
+static void myPrepareForPhotos(id self, SEL _cmd, id job, id destination,
+                               void *handler) {
+    if (jobIsAudioOnly(job)) {
+        // Never convert audio into an artwork video for Photos.
+        invokeURLHandler(handler, destination);
+        return;
+    }
+    ((void (*)(id, SEL, id, id, void *))objc_msgSend)(
+        self, S("ytpOrigPrepareForPhotos:destination:then:"),
+        job, destination, handler);
+}
+static void myDeliverToPhotos(id self, SEL _cmd, id job, id importURL,
+                              id libraryURL) {
+    if (jobIsAudioOnly(job)) {
+        // Audio never goes to Photos; the file stays in the library
+        // (and in the chosen folder via saveCompletedURL:).
+        NSLog(STR("YouTubePro: blocked audio delivery to Photos"));
+        return;
+    }
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(
+        self, S("ytpOrigDeliverToPhotos:importURL:libraryURL:"),
+        job, importURL, libraryURL);
+}
+static void installAudioFolderHooks(void) {
+    Class coordinator = objc_getClass("YTKACEDownloadCoordinator");
+    if (!coordinator) return;
+    if (!responds((id)coordinator, "ytpOrigResolveAudioDestination:then:"))
+        swizzle(coordinator, "resolveAudioDestinationFromView:then:",
+                "ytpOrigResolveAudioDestination:then:",
+                (IMP)myResolveAudioDestination, "v@:@@");
+    if (!responds((id)coordinator,
+                  "ytpOrigResolvePlaylistDestination:audioOnly:then:"))
+        swizzle(coordinator,
+                "resolvePlaylistDestinationFromView:audioOnly:then:",
+                "ytpOrigResolvePlaylistDestination:audioOnly:then:",
+                (IMP)myResolvePlaylistDestination, "v@:@c@");
+    if (!responds((id)coordinator,
+                  "ytpOrigEnqueueDownload:quality:audioOnly:savesToPhotos:sharesFile:"))
+        swizzle(coordinator,
+                "enqueueDownloadForResponse:quality:audioOnly:savesToPhotos:sharesFile:",
+                "ytpOrigEnqueueDownload:quality:audioOnly:savesToPhotos:sharesFile:",
+                (IMP)myEnqueueDownload, "c@:@qccc");
+    if (!responds((id)coordinator, "ytpOrigSaveCompletedURL:job:extension:"))
+        swizzle(coordinator, "saveCompletedURL:job:extension:",
+                "ytpOrigSaveCompletedURL:job:extension:",
+                (IMP)mySaveCompletedURL, "v@:@@@");
+    if (!responds((id)coordinator, "ytpOrigPrepareForPhotos:destination:then:"))
+        swizzle(coordinator, "prepareForPhotosJob:destination:then:",
+                "ytpOrigPrepareForPhotos:destination:then:",
+                (IMP)myPrepareForPhotos, "v@:@@@");
+    if (!responds((id)coordinator,
+                  "ytpOrigDeliverToPhotos:importURL:libraryURL:"))
+        swizzle(coordinator, "deliverToPhotosJob:importURL:libraryURL:",
+                "ytpOrigDeliverToPhotos:importURL:libraryURL:",
+                (IMP)myDeliverToPhotos, "v@:@@@");
+}
+
 // ---------- native settings items: brand + developer row ----------
 // The settings screen in the sidebar layout is YouTube's own settings
 // UI, populated through YTSettingsSectionItem factory methods by the
@@ -835,6 +1377,7 @@ static void installLateHooks(void) {
     installSpeedHooks();
     installDownloadFormatHook();
     installNativeSettingsHooks();
+    installAudioFolderHooks();
 }
 
 // ---------- settings buttons / welcome link hiding ----------
@@ -882,6 +1425,7 @@ static id makeFloatingButton(const char *title, SEL action, double x, double y) 
 static void myViewDidAppear(id self, SEL _cmd, BOOL animated) {
     ((void (*)(id, SEL, BOOL))objc_msgSend)(self, S("ytpOrigViewDidAppear:"), animated);
     installLateHooks();
+    installAudioFolderHooks();
     const char *cls = object_getClassName(self);
     if (strcmp(cls, "YTKACEWelcomeController") == 0) {
         hideWelcomeLinks(MSG0(self, "view"), 0);
@@ -902,24 +1446,49 @@ static void myViewDidAppear(id self, SEL _cmd, BOOL animated) {
     if (!view) return;
     id table = responds(self, "tableView") ? MSG0(self, "tableView") : NULL;
     if (table) MSG0(table, "reloadData");
+    id folderName = audioFolderDisplayName();
+    id folderTitle = MSG1(STR("音声フォルダ\n"),
+                          "stringByAppendingString:",
+                          folderName ? folderName : STR("未設定"));
     id existing = ((id (*)(id, SEL, NSInteger))objc_msgSend)(view, S("viewWithTag:"), (NSInteger)0x59545031);
     if (existing) {
         MSG1(view, "bringSubviewToFront:", existing);
         id second = ((id (*)(id, SEL, NSInteger))objc_msgSend)(view, S("viewWithTag:"), (NSInteger)0x59545032);
         if (second) MSG1(view, "bringSubviewToFront:", second);
+        id third = ((id (*)(id, SEL, NSInteger))objc_msgSend)(view, S("viewWithTag:"), (NSInteger)0x59545033);
+        if (third) {
+            ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(
+                third, S("setTitle:forState:"), folderTitle, (NSInteger)0);
+            MSG1(view, "bringSubviewToFront:", third);
+        }
         return;
     }
     YTPRect bounds = ((YTPRect (*)(id, SEL))objc_msgSend)(view, S("bounds"));
     double w = bounds.w > 0 ? bounds.w : 390;
     double h = bounds.h > 0 ? bounds.h : 700;
-    double bx = w - 196;
+    double bx = w - 290;
     if (bx < 8) bx = 8;
-    id exportBtn = makeFloatingButton("書き出し", S("ytpExport:"), bx, h - 170);
+    id audioBtn = makeFloatingButton("音声フォルダ", S("ytpAudioFolder:"), bx, h - 170);
+    MSG1(audioBtn, "setTag:", (id)(NSInteger)0x59545033);
+    ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(
+        audioBtn, S("setTitle:forState:"), folderTitle, (NSInteger)0);
+    id audioLabel = MSG0(audioBtn, "titleLabel");
+    if (audioLabel) {
+        MSG1(audioLabel, "setNumberOfLines:", (id)(NSInteger)2);
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(
+            audioLabel, S("setTextAlignment:"), (NSInteger)1);
+        id small = ((id (*)(id, SEL, double, double))objc_msgSend)(
+            CLS("UIFont"), S("systemFontOfSize:weight:"), 11.0, 0.3);
+        if (small) MSG1(audioLabel, "setFont:", small);
+    }
+    id exportBtn = makeFloatingButton("書き出し", S("ytpExport:"), bx + 94, h - 170);
     MSG1(exportBtn, "setTag:", (id)(NSInteger)0x59545031);
-    id importBtn = makeFloatingButton("読み込み", S("ytpImport:"), bx + 94, h - 170);
+    id importBtn = makeFloatingButton("読み込み", S("ytpImport:"), bx + 188, h - 170);
     MSG1(importBtn, "setTag:", (id)(NSInteger)0x59545032);
+    MSG1(view, "addSubview:", audioBtn);
     MSG1(view, "addSubview:", exportBtn);
     MSG1(view, "addSubview:", importBtn);
+    MSG1(view, "bringSubviewToFront:", audioBtn);
     MSG1(view, "bringSubviewToFront:", exportBtn);
     MSG1(view, "bringSubviewToFront:", importBtn);
 }
@@ -957,6 +1526,9 @@ static void init(void) {
         class_addMethod(handlerCls, S("ytpExport:"), (IMP)exportTap, "v@:@");
         class_addMethod(handlerCls, S("ytpImport:"), (IMP)importTap, "v@:@");
         class_addMethod(handlerCls, S("documentPicker:didPickDocumentsAtURLs:"), (IMP)didPick, "v@:@@");
+        class_addMethod(handlerCls, S("documentPickerWasCancelled:"), (IMP)audioFolderPickerCancelled, "v@:@");
+        class_addMethod(handlerCls, S("ytpAudioFolder:"), (IMP)audioFolderTap, "v@:@");
+        class_addMethod(handlerCls, S("ytpFinishPendingAudioPick:"), (IMP)finishPendingAudioPick, "v@:@");
         class_addMethod(handlerCls, S("ytpAppDidBecomeActive:"), (IMP)appDidBecomeActive, "v@:@");
         class_addMethod(handlerCls, S("ytpAppWillResignActive:"), (IMP)appWillResignActive, "v@:@");
         objc_registerClassPair(handlerCls);
@@ -1016,6 +1588,7 @@ static void init(void) {
     installDownloadFormatHook();
     installNativeSettingsHooks();
     installSpeedHooks();
+    installAudioFolderHooks();
 
     id d = defaults();
     if (d) {
@@ -1101,6 +1674,22 @@ static void init(void) {
             MSG2(d, "setObject:forKey:",
                  MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)YES),
                  marker1100);
+            MSG0(d, "synchronize");
+        }
+        // One-time seed (1.10.3): audio no longer goes to Photos.
+        // Reset AudioSaveLocation to the library so the settings UI
+        // agrees; the add-on hooks override it regardless and route
+        // audio to the chosen Files folder. Video SaveLocation
+        // (Photos) is untouched.
+        id marker1103 = STR("YTP.Seeded1103");
+        if (!MSG1(d, "objectForKey:", marker1103)) {
+            id zero = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
+                CLS("NSNumber"), S("numberWithInteger:"), (NSInteger)0);
+            MSG2(d, "setObject:forKey:", zero,
+                 STR("YTKACE.Preference.Downloads.AudioSaveLocation"));
+            MSG2(d, "setObject:forKey:",
+                 MSG1(CLS("NSNumber"), "numberWithBool:", (id)(NSInteger)YES),
+                 marker1103);
             MSG0(d, "synchronize");
         }
     }
