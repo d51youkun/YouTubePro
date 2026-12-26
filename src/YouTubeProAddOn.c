@@ -936,6 +936,7 @@ static void clearAudioFolder(void) {
     MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderBookmark"));
     MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderName"));
     MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderPath"));
+    MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderResolveOpt"));
     MSG0(d, "synchronize");
     if (gAudioFolderURL) MSG0(gAudioFolderURL, "release");
     gAudioFolderURL = NULL;
@@ -980,32 +981,68 @@ static BOOL probeFolderWritable(id url, id *errTextOut) {
 // is kept for this session and its path stored as a fallback, so
 // the current download can still save -- in 1.10.3 a bookmark
 // failure silently turned into "library only" with no message.
+// iOS bookmark option values (the WithSecurityScope pair is
+// macOS-only and can fail or resolve to an unwritable URL on iOS,
+// which is the likely 1.10.3 failure: folder chosen, bookmark
+// round-trip silently unusable, copy denied, nothing shown):
+//   creation  NSURLBookmarkCreationMinimalBookmark = 1 << 9
+//   creation  NSURLBookmarkCreationWithSecurityScope = 1 << 11
+//   resolve   NSURLBookmarkResolutionWithoutUI = 1 << 8
+//   resolve   NSURLBookmarkResolutionWithSecurityScope = 1 << 10
+// Each creation/resolution pair is round-trip tested here (resolve
+// the bookmark back and probe-write the resolved URL) and only a
+// pair that actually writes is stored, together with the resolve
+// option that worked (YTP.AudioFolderResolveOpt).
+static id resolveBookmark(id data, NSUInteger opt) {
+    BOOL stale = NO;
+    id err = NULL;
+    return ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
+        CLS("NSURL"),
+        S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
+        data, opt, NULL, &stale, &err);
+}
 static BOOL saveAudioFolder(id url) {
     if (!url) return NO;
     if (gAudioFolderURL) MSG0(gAudioFolderURL, "release");
     gAudioFolderURL = MSG0(url, "retain");
     BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(
         url, S("startAccessingSecurityScopedResource"));
-    // NSURLBookmarkCreationWithSecurityScope = 1 << 11. Try it first
-    // (needed for picker folders on some iOS versions), fall back to
-    // a plain bookmark.
+    static const NSUInteger createOpts[] = {1 << 9, 0, 1 << 11};
+    static const NSUInteger resolveOpts[] = {1 << 8, 0, 1 << 10,
+                                             (1 << 8) | (1 << 10)};
+    id data = NULL;
+    NSUInteger goodResolveOpt = 0;
     id err = NULL;
-    id data = ((id (*)(id, SEL, NSUInteger, id, id, id *))objc_msgSend)(
-        url, S("bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:"),
-        (NSUInteger)(1 << 11), NULL, NULL, &err);
-    if (!data)
-        data = ((id (*)(id, SEL, NSUInteger, id, id, id *))objc_msgSend)(
+    for (int ci = 0; ci < 3 && !data; ci++) {
+        id cand = ((id (*)(id, SEL, NSUInteger, id, id, id *))objc_msgSend)(
             url, S("bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:"),
-            (NSUInteger)0, NULL, NULL, &err);
+            createOpts[ci], NULL, NULL, &err);
+        if (!cand) continue;
+        for (int ri = 0; ri < 4; ri++) {
+            id resolved = resolveBookmark(cand, resolveOpts[ri]);
+            if (resolved && probeFolderWritable(resolved, NULL)) {
+                data = cand;
+                goodResolveOpt = resolveOpts[ri];
+                break;
+            }
+        }
+    }
     id name = MSG0(url, "lastPathComponent");
     id path = MSG0(url, "path");
     if (access) MSG0(url, "stopAccessingSecurityScopedResource");
     id d = defaults();
-    if (data) MSG2(d, "setObject:forKey:", data, STR("YTP.AudioFolderBookmark"));
+    if (data) {
+        MSG2(d, "setObject:forKey:", data, STR("YTP.AudioFolderBookmark"));
+        id optNum = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
+            CLS("NSNumber"), S("numberWithUnsignedLong:"), goodResolveOpt);
+        MSG2(d, "setObject:forKey:", optNum,
+             STR("YTP.AudioFolderResolveOpt"));
+    }
     if (name) MSG2(d, "setObject:forKey:", name, STR("YTP.AudioFolderName"));
     if (path) MSG2(d, "setObject:forKey:", path, STR("YTP.AudioFolderPath"));
     MSG0(d, "synchronize");
-    if (!data) setAudioLastError(errorText(err));
+    if (!data) setAudioLastError(err ? errorText(err)
+        : STR("ブックマークを解決しても書き込めませんでした"));
     return data != NULL;
 }
 // Resolved folder URL, or NULL when unset/invalid (invalid stored
@@ -1024,29 +1061,31 @@ static BOOL folderURLUsable(id url) {
 static id resolvedAudioFolderURL(void) {
     // 1) The folder picked this session (no bookmark round-trip).
     if (folderURLUsable(gAudioFolderURL)) return gAudioFolderURL;
-    // 2) Stored bookmark.
+    // 2) Stored bookmark (resolve option that round-tripped at
+    // pick time first, then the other iOS/macOS variants; the
+    // resolved URL must exist as a directory).
     id data = audioFolderBookmarkData();
     if (data && isKind(data, "NSData")) {
-        BOOL stale = NO;
-        id err = NULL;
-        // NSURLBookmarkResolutionWithSecurityScope = 1 << 10.
-        id url = ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
-            CLS("NSURL"),
-            S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
-            data, (NSUInteger)(1 << 10), NULL, &stale, &err);
-        if (!url)
-            url = ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
-                CLS("NSURL"),
-                S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
-                data, (NSUInteger)0, NULL, &stale, &err);
-        if (url && folderURLUsable(url)) {
-            if (stale) saveAudioFolder(url);
+        id optNum = MSG1(defaults(), "objectForKey:",
+                         STR("YTP.AudioFolderResolveOpt"));
+        NSUInteger storedOpt = isKind(optNum, "NSNumber")
+            ? ((NSUInteger (*)(id, SEL))objc_msgSend)(
+                  optNum, S("unsignedLongValue"))
+            : (NSUInteger)(1 << 8);
+        NSUInteger tryOpts[5] = {storedOpt, 1 << 8, 0, 1 << 10,
+                                 (1 << 8) | (1 << 10)};
+        id url = NULL;
+        for (int i = 0; i < 5 && !url; i++) {
+            if (i > 0 && tryOpts[i] == storedOpt) continue;
+            id cand = resolveBookmark(data, tryOpts[i]);
+            if (cand && folderURLUsable(cand)) url = cand;
+        }
+        if (url) {
             if (gAudioFolderURL) MSG0(gAudioFolderURL, "release");
             gAudioFolderURL = MSG0(url, "retain");
             return url;
         }
-        setAudioLastError(url ? STR("保存先フォルダが見つかりません")
-                              : errorText(err));
+        setAudioLastError(STR("保存先フォルダのブックマークを解決できませんでした"));
     }
     // 3) Stored plain path (same-install fallback; the container
     // host path can still be writable when bookmark resolution is
