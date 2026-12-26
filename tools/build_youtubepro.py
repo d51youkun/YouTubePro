@@ -452,6 +452,7 @@ def main():
                               and '音声フォルダ'.encode() in addon
                               and b'YTP.Seeded1103' in addon
                               and b'YTP.AudioFolderPath' in addon
+                              and b'YTP.AudioFolderResolveOpt' in addon
                               and '.YouTubePro-probe-'.encode() in addon
                               and 'フォルダへ保存しました'.encode() in addon,
         'addon_photos_format_filter': b'YTKACEStreamResolver' in addon
