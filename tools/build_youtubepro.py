@@ -450,7 +450,10 @@ def main():
                               and b'prepareForPhotosJob:destination:then:' in addon
                               and b'public.folder' in addon
                               and '音声フォルダ'.encode() in addon
-                              and b'YTP.Seeded1103' in addon,
+                              and b'YTP.Seeded1103' in addon
+                              and b'YTP.AudioFolderPath' in addon
+                              and '.YouTubePro-probe-'.encode() in addon
+                              and 'フォルダへ保存しました'.encode() in addon,
         'addon_photos_format_filter': b'YTKACEStreamResolver' in addon
                                       and b'optionsFromPlayerResponse:' in addon
                                       and b'av01' in addon
