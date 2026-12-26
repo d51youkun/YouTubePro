@@ -441,6 +441,16 @@ def main():
             and APP + 'Frameworks/YTGIFBar/Pikatchu.gif' in names,
         'addon_native_settings_brand': b'YTSettingsSectionItem' in addon
                                        and b'itemWithTitle:titleDescription:' in addon,
+        # 1.10.3: audio goes to a chosen Files folder as pure m4a,
+        # never Photos / artwork-video conversion; bookmark keys are
+        # excluded from plist export/import.
+        'addon_audio_folder': b'YTP.AudioFolderBookmark' in addon
+                              and b'resolveAudioDestinationFromView:then:' in addon
+                              and b'saveCompletedURL:job:extension:' in addon
+                              and b'prepareForPhotosJob:destination:then:' in addon
+                              and b'public.folder' in addon
+                              and '音声フォルダ'.encode() in addon
+                              and b'YTP.Seeded1103' in addon,
         'addon_photos_format_filter': b'YTKACEStreamResolver' in addon
                                       and b'optionsFromPlayerResponse:' in addon
                                       and b'av01' in addon
