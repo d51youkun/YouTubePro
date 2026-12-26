@@ -17,6 +17,11 @@
 //   video conversion, never Photos); first audio download asks for a
 //   Files folder (UIDocumentPicker) and later downloads auto-save
 //   there via a security-scoped bookmark. Video stays Photos.
+//   1.10.4: picking a folder test-writes a probe file immediately,
+//   the picked URL is kept for the session and its path stored as a
+//   fallback, and every save outcome (success folder / failure
+//   reason) is shown instead of failing silently -- on device the
+//   folder was chosen but nothing was saved and nothing was said.
 // - Download formats are limited to Photos-compatible ones
 //   (H.264/HEVC video + AAC audio in mp4; VP9/AV1/Opus/webm excluded)
 // The upstream tweak is free/open-source (MIT); license texts are kept in
@@ -872,18 +877,51 @@ static id topViewController(void) {
     }
     return vc;
 }
-static void showAlertTop(const char *msg) {
+static id gAudioFolderURL = NULL;   // picked folder, kept for the session
+static id gAudioLastError = NULL;   // NSString, last folder failure reason
+static void showAlertString(id msgStr) {
+    if (!msgStr) return;
+    // Download completion can run off the main thread; presenting an
+    // alert from there silently does nothing, which hid failures.
+    id thread = MSG0(CLS("NSThread"), "currentThread");
+    BOOL isMain = thread &&
+        ((BOOL (*)(id, SEL))objc_msgSend)(thread, S("isMainThread"));
+    if (!isMain && gHandler) {
+        ((void (*)(id, SEL, SEL, id, BOOL))objc_msgSend)(
+            gHandler, S("performSelectorOnMainThread:withObject:waitUntilDone:"),
+            S("ytpShowAlert:"), msgStr, NO);
+        return;
+    }
     id vc = topViewController();
     if (!vc) vc = gVC;
     if (!vc) return;
     id alert = MSG3(CLS("UIAlertController"),
                     "alertControllerWithTitle:message:preferredStyle:",
-                    STR("YouTubePro"), STR(msg), (id)(NSInteger)1);
+                    STR("YouTubePro"), msgStr, (id)(NSInteger)1);
     id ok = MSG3(CLS("UIAlertAction"), "actionWithTitle:style:handler:",
                  STR("OK"), (id)(NSInteger)0, NULL);
     MSG1(alert, "addAction:", ok);
     MSG3(vc, "presentViewController:animated:completion:",
          alert, (id)(NSInteger)YES, NULL);
+}
+static void showAlertTop(const char *msg) { showAlertString(STR(msg)); }
+static void ytpShowAlert(id self, SEL _cmd, id msgStr) {
+    showAlertString(msgStr);
+}
+static id errorText(id err) {
+    if (!err) return STR("不明なエラー");
+    id desc = MSG0(err, "localizedDescription");
+    NSInteger code = ((NSInteger (*)(id, SEL))objc_msgSend)(err, S("code"));
+    id domain = MSG0(err, "domain");
+    return ((id (*)(id, SEL, id, id, id, NSInteger))objc_msgSend)(
+        CLS("NSString"), S("stringWithFormat:"),
+        STR("%@ (%@ %ld)"), desc ? desc : STR(""), domain ? domain : STR(""),
+        code);
+}
+static void setAudioLastError(id text) {
+    if (gAudioLastError) MSG0(gAudioLastError, "release");
+    gAudioLastError = text ? MSG0(text, "retain") : NULL;
+    if (text) NSLog(STR("YouTubePro audio folder: %@"), text);
 }
 
 static id audioFolderBookmarkData(void) {
@@ -897,58 +935,133 @@ static void clearAudioFolder(void) {
     id d = defaults();
     MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderBookmark"));
     MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderName"));
+    MSG1(d, "removeObjectForKey:", STR("YTP.AudioFolderPath"));
     MSG0(d, "synchronize");
+    if (gAudioFolderURL) MSG0(gAudioFolderURL, "release");
+    gAudioFolderURL = NULL;
 }
+// Test-write a probe file into the folder right when it is picked,
+// so a folder that cannot actually be written (container host
+// quirks, provider root, stale scope) is reported on the spot
+// instead of being stored and silently failing at download time.
+static BOOL probeFolderWritable(id url, id *errTextOut) {
+    if (!url) { if (errTextOut) *errTextOut = STR("フォルダがありません"); return NO; }
+    BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(
+        url, S("startAccessingSecurityScopedResource"));
+    id fm = MSG0(CLS("NSFileManager"), "defaultManager");
+    id probeName = ((id (*)(id, SEL, id, double))objc_msgSend)(
+        CLS("NSString"), S("stringWithFormat:"),
+        STR(".YouTubePro-probe-%.0f.tmp"),
+        ((double (*)(id, SEL))objc_msgSend)(
+            MSG0(CLS("NSDate"), "date"), S("timeIntervalSince1970")));
+    id probe = MSG1(url, "URLByAppendingPathComponent:", probeName);
+    id data = MSG1(STR("YouTubePro"), "dataUsingEncoding:", (id)(NSInteger)4);
+    BOOL ok = ((BOOL (*)(id, SEL, id, id, id))objc_msgSend)(
+        fm, S("createFileAtPath:contents:attributes:"),
+        MSG0(probe, "path"), data, NULL);
+    if (ok) {
+        id err = NULL;
+        ((BOOL (*)(id, SEL, id, id *))objc_msgSend)(
+            fm, S("removeItemAtURL:error:"), probe, &err);
+    } else if (errTextOut) {
+        // createFileAtPath: gives no NSError; retry via NSData write
+        // to surface the real reason.
+        id err = NULL;
+        ((BOOL (*)(id, SEL, id, NSUInteger, id *))objc_msgSend)(
+            data, S("writeToURL:options:error:"), probe,
+            (NSUInteger)0, &err);
+        *errTextOut = errorText(err);
+    }
+    if (access) MSG0(url, "stopAccessingSecurityScopedResource");
+    return ok;
+}
+// Stores the picked folder. Returns YES when a bookmark was stored
+// (survives relaunch). Even when bookmark creation fails, the URL
+// is kept for this session and its path stored as a fallback, so
+// the current download can still save -- in 1.10.3 a bookmark
+// failure silently turned into "library only" with no message.
 static BOOL saveAudioFolder(id url) {
     if (!url) return NO;
+    if (gAudioFolderURL) MSG0(gAudioFolderURL, "release");
+    gAudioFolderURL = MSG0(url, "retain");
     BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(
         url, S("startAccessingSecurityScopedResource"));
     // NSURLBookmarkCreationWithSecurityScope = 1 << 11. Try it first
     // (needed for picker folders on some iOS versions), fall back to
     // a plain bookmark.
+    id err = NULL;
     id data = ((id (*)(id, SEL, NSUInteger, id, id, id *))objc_msgSend)(
         url, S("bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:"),
-        (NSUInteger)(1 << 11), NULL, NULL, NULL);
+        (NSUInteger)(1 << 11), NULL, NULL, &err);
     if (!data)
         data = ((id (*)(id, SEL, NSUInteger, id, id, id *))objc_msgSend)(
             url, S("bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:"),
-            (NSUInteger)0, NULL, NULL, NULL);
+            (NSUInteger)0, NULL, NULL, &err);
     id name = MSG0(url, "lastPathComponent");
+    id path = MSG0(url, "path");
     if (access) MSG0(url, "stopAccessingSecurityScopedResource");
-    if (!data) return NO;
     id d = defaults();
-    MSG2(d, "setObject:forKey:", data, STR("YTP.AudioFolderBookmark"));
+    if (data) MSG2(d, "setObject:forKey:", data, STR("YTP.AudioFolderBookmark"));
     if (name) MSG2(d, "setObject:forKey:", name, STR("YTP.AudioFolderName"));
+    if (path) MSG2(d, "setObject:forKey:", path, STR("YTP.AudioFolderPath"));
     MSG0(d, "synchronize");
-    return YES;
+    if (!data) setAudioLastError(errorText(err));
+    return data != NULL;
 }
 // Resolved folder URL, or NULL when unset/invalid (invalid stored
 // bookmarks are cleared so the next audio download re-asks).
-static id resolvedAudioFolderURL(void) {
-    id data = audioFolderBookmarkData();
-    if (!data || !isKind(data, "NSData")) return NULL;
-    BOOL stale = NO;
-    // NSURLBookmarkResolutionWithSecurityScope = 1 << 10.
-    id url = ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
-        CLS("NSURL"),
-        S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
-        data, (NSUInteger)(1 << 10), NULL, &stale, NULL);
-    if (!url)
-        url = ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
-            CLS("NSURL"),
-            S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
-            data, (NSUInteger)0, NULL, &stale, NULL);
-    if (!url) { clearAudioFolder(); return NULL; }
+static BOOL folderURLUsable(id url) {
+    if (!url) return NO;
     BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(
         url, S("startAccessingSecurityScopedResource"));
     BOOL isDir = NO;
     BOOL exists = ((BOOL (*)(id, SEL, id, BOOL *))objc_msgSend)(
         MSG0(CLS("NSFileManager"), "defaultManager"),
         S("fileExistsAtPath:isDirectory:"), MSG0(url, "path"), &isDir);
-    if (exists && isDir && stale) saveAudioFolder(url);
     if (access) MSG0(url, "stopAccessingSecurityScopedResource");
-    if (!exists || !isDir) { clearAudioFolder(); return NULL; }
-    return url;
+    return exists && isDir;
+}
+static id resolvedAudioFolderURL(void) {
+    // 1) The folder picked this session (no bookmark round-trip).
+    if (folderURLUsable(gAudioFolderURL)) return gAudioFolderURL;
+    // 2) Stored bookmark.
+    id data = audioFolderBookmarkData();
+    if (data && isKind(data, "NSData")) {
+        BOOL stale = NO;
+        id err = NULL;
+        // NSURLBookmarkResolutionWithSecurityScope = 1 << 10.
+        id url = ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
+            CLS("NSURL"),
+            S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
+            data, (NSUInteger)(1 << 10), NULL, &stale, &err);
+        if (!url)
+            url = ((id (*)(id, SEL, id, NSUInteger, id, BOOL *, id *))objc_msgSend)(
+                CLS("NSURL"),
+                S("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"),
+                data, (NSUInteger)0, NULL, &stale, &err);
+        if (url && folderURLUsable(url)) {
+            if (stale) saveAudioFolder(url);
+            if (gAudioFolderURL) MSG0(gAudioFolderURL, "release");
+            gAudioFolderURL = MSG0(url, "retain");
+            return url;
+        }
+        setAudioLastError(url ? STR("保存先フォルダが見つかりません")
+                              : errorText(err));
+    }
+    // 3) Stored plain path (same-install fallback; the container
+    // host path can still be writable when bookmark resolution is
+    // the part that fails).
+    id path = MSG1(defaults(), "objectForKey:", STR("YTP.AudioFolderPath"));
+    if (isKind(path, "NSString") && strlen(CSTR(path)) > 0) {
+        id url = MSG1(CLS("NSURL"), "fileURLWithPath:", path);
+        if (folderURLUsable(url)) {
+            if (gAudioFolderURL) MSG0(gAudioFolderURL, "release");
+            gAudioFolderURL = MSG0(url, "retain");
+            return url;
+        }
+        setAudioLastError(STR("保存先フォルダのパスにアクセスできません"));
+    }
+    return NULL;
 }
 static BOOL presentAudioFolderPicker(void) {
     id vc = topViewController();
@@ -1013,7 +1126,20 @@ static id safeAudioFilename(id title) {
 // always runs the original save), so the file is never lost.
 static BOOL copyAudioToFolder(id sourceURL, id job) {
     id folder = resolvedAudioFolderURL();
-    if (!folder || !sourceURL) return NO;
+    if (!folder || !sourceURL) {
+        id why = gAudioLastError ? gAudioLastError : STR("保存先フォルダが未設定です");
+        showAlertString(((id (*)(id, SEL, id, id))objc_msgSend)(
+            CLS("NSString"), S("stringWithFormat:"),
+            STR("音声をフォルダへ保存できませんでした（%@）。ファイルはライブラリに残っています。設定の「音声フォルダ」で選び直してください。"),
+            why));
+        return NO;
+    }
+    id fm = MSG0(CLS("NSFileManager"), "defaultManager");
+    if (!((BOOL (*)(id, SEL, id))objc_msgSend)(
+            fm, S("fileExistsAtPath:"), MSG0(sourceURL, "path"))) {
+        showAlertTop("音声ファイルが見つからなかったため、フォルダへ保存できませんでした。");
+        return NO;
+    }
     if (audioFileHasVideoTrack(sourceURL)) {
         NSLog(STR("YouTubePro: audio file unexpectedly has a video track; "
                   "not copying to audio folder"));
@@ -1023,26 +1149,51 @@ static BOOL copyAudioToFolder(id sourceURL, id job) {
     }
     BOOL access = ((BOOL (*)(id, SEL))objc_msgSend)(
         folder, S("startAccessingSecurityScopedResource"));
-    id fm = MSG0(CLS("NSFileManager"), "defaultManager");
     id title = job && responds(job, "title") ? MSG0(job, "title") : NULL;
     id base = safeAudioFilename(title);
-    id dest = MSG1(folder, "URLByAppendingPathComponent:",
-                   MSG1(base, "stringByAppendingString:", STR(".m4a")));
+    id destName = MSG1(base, "stringByAppendingString:", STR(".m4a"));
+    id dest = MSG1(folder, "URLByAppendingPathComponent:", destName);
     NSInteger suffix = 2;
     while (((BOOL (*)(id, SEL, id))objc_msgSend)(
                fm, S("fileExistsAtPath:"), MSG0(dest, "path"))) {
-        id numbered = ((id (*)(id, SEL, id, id, NSInteger))objc_msgSend)(
+        destName = ((id (*)(id, SEL, id, id, NSInteger))objc_msgSend)(
             CLS("NSString"), S("stringWithFormat:"), STR("%@ %ld.m4a"),
             base, suffix++);
-        dest = MSG1(folder, "URLByAppendingPathComponent:", numbered);
+        dest = MSG1(folder, "URLByAppendingPathComponent:", destName);
     }
+    id err = NULL;
     BOOL ok = ((BOOL (*)(id, SEL, id, id, id *))objc_msgSend)(
-        fm, S("copyItemAtURL:toURL:error:"), sourceURL, dest, NULL);
+        fm, S("copyItemAtURL:toURL:error:"), sourceURL, dest, &err);
+    if (!ok) {
+        // Fallback: read + write the bytes (some providers accept a
+        // plain write where a copy across volumes/scopes fails).
+        id bytes = MSG1(CLS("NSData"), "dataWithContentsOfURL:", sourceURL);
+        if (bytes) {
+            id err2 = NULL;
+            ok = ((BOOL (*)(id, SEL, id, NSUInteger, id *))objc_msgSend)(
+                bytes, S("writeToURL:options:error:"), dest,
+                (NSUInteger)0, &err2);
+            if (!ok && err2) err = err2;
+        }
+    }
+    BOOL destExists = ((BOOL (*)(id, SEL, id))objc_msgSend)(
+        fm, S("fileExistsAtPath:"), MSG0(dest, "path"));
     if (access) MSG0(folder, "stopAccessingSecurityScopedResource");
-    if (!ok)
-        showAlertTop("音声の保存先フォルダへコピーできませんでした。"
-                     "ファイルはライブラリに残っています。");
-    return ok;
+    id folderName = audioFolderDisplayName();
+    if (!folderName) folderName = MSG0(folder, "lastPathComponent");
+    if (ok && destExists) {
+        showAlertString(((id (*)(id, SEL, id, id, id))objc_msgSend)(
+            CLS("NSString"), S("stringWithFormat:"),
+            STR("音声を「%@」フォルダへ保存しました（%@）。"),
+            folderName ? folderName : STR(""), destName));
+        return YES;
+    }
+    setAudioLastError(errorText(err));
+    showAlertString(((id (*)(id, SEL, id, id))objc_msgSend)(
+        CLS("NSString"), S("stringWithFormat:"),
+        STR("音声の保存先フォルダへコピーできませんでした（%@）。ファイルはライブラリに残っています。"),
+        errorText(err)));
+    return NO;
 }
 
 static void clearAudioPending(void) {
@@ -1111,11 +1262,29 @@ static BOOL audioFolderDidPick(id urls) {
     if (!gAudioPickerActive) return NO;
     gAudioPickerActive = NO;
     id url = urls ? MSG0(urls, "firstObject") : NULL;
-    BOOL saved = url ? saveAudioFolder(url) : NO;
-    if (!saved && gAudioPendingKind == 0)
-        showAlertTop("フォルダを保存できませんでした。");
-    if (!saved && gAudioPendingKind != 0) gAudioPromptDeclined = YES;
-    scheduleFinishPendingAudioPick(saved);
+    id probeErr = NULL;
+    BOOL writable = url && probeFolderWritable(url, &probeErr);
+    if (!writable) {
+        // Chosen but not writable: say so now, keep nothing stored.
+        setAudioLastError(probeErr);
+        showAlertString(((id (*)(id, SEL, id, id))objc_msgSend)(
+            CLS("NSString"), S("stringWithFormat:"),
+            STR("選んだフォルダに書き込めませんでした（%@）。別のフォルダを選んでください。音声はライブラリに残ります。"),
+            probeErr ? probeErr : STR("不明なエラー")));
+        if (gAudioPendingKind != 0) gAudioPromptDeclined = YES;
+        scheduleFinishPendingAudioPick(NO);
+        return YES;
+    }
+    BOOL bookmarked = saveAudioFolder(url);
+    if (!bookmarked) {
+        // Writable now, but may not be remembered after relaunch:
+        // this download still saves via the session URL / path.
+        showAlertString(((id (*)(id, SEL, id, id))objc_msgSend)(
+            CLS("NSString"), S("stringWithFormat:"),
+            STR("フォルダには書き込めますが、次回用に覚えられませんでした（%@）。今回はこのフォルダへ保存します。"),
+            gAudioLastError ? gAudioLastError : STR("不明なエラー")));
+    }
+    scheduleFinishPendingAudioPick(YES);
     return YES;
 }
 static void audioFolderPickerCancelled(void) {
@@ -1220,6 +1389,7 @@ static void mySaveCompletedURL(id self, SEL _cmd, id url, id job, id ext) {
         // User cancelled the folder picker at download start: keep
         // this file in the library only, ask again next download.
         gAudioPromptDeclined = NO;
+        showAlertTop("音声の保存先フォルダが選ばれていないため、ライブラリにだけ保存しました。");
         ((void (*)(id, SEL, id, id, id))objc_msgSend)(
             self, S("ytpOrigSaveCompletedURL:job:extension:"), url, job, ext);
         return;
@@ -1529,6 +1699,7 @@ static void init(void) {
         class_addMethod(handlerCls, S("documentPickerWasCancelled:"), (IMP)audioFolderPickerCancelled, "v@:@");
         class_addMethod(handlerCls, S("ytpAudioFolder:"), (IMP)audioFolderTap, "v@:@");
         class_addMethod(handlerCls, S("ytpFinishPendingAudioPick:"), (IMP)finishPendingAudioPick, "v@:@");
+        class_addMethod(handlerCls, S("ytpShowAlert:"), (IMP)ytpShowAlert, "v@:@");
         class_addMethod(handlerCls, S("ytpAppDidBecomeActive:"), (IMP)appDidBecomeActive, "v@:@");
         class_addMethod(handlerCls, S("ytpAppWillResignActive:"), (IMP)appWillResignActive, "v@:@");
         objc_registerClassPair(handlerCls);
