@@ -34,6 +34,22 @@ MAXTUBE_ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 # Japanese additions/fixes for the upstream ja localization.
 JA_FIXES = {
+    "Extra Tweaks": "追加機能",
+    "YouPip": "ピクチャ・イン・ピクチャ（PiP）",
+    "YTUHD": "高画質設定",
+    "YTABConfig": "A/Bテスト設定",
+    "YouQuality": "既定の画質設定",
+    "YouChooseQuality": "画質選択メニュー",
+    "YouGetCaption": "字幕の取得",
+    "YTHoldForSpeed": "長押し再生速度",
+    "YTNativeShare": "iOS標準の共有",
+    "YTweaks": "追加調整",
+    "Return–YouTube–Dislikes": "低評価数の復活",
+    "DontEatMyContent": "コンテンツ保持",
+    "Open in YouTube": "YouTubeProで開く",
+    "Gonerino": "ブロックフィルター",
+    "VolumeBoostYT": "音量ブースト",
+    "PleaseDontStopTheMusic": "音楽の連続再生",
     '%@ (auto-translated)': '%@（自動翻訳）',
     'AirPlay Caption Position': 'AirPlayの字幕位置',
     'Where captions sit on the TV. Applies to the next video.':
