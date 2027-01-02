@@ -43,6 +43,8 @@ JA_FIXES = {
     'Removes the >> that auto captions put where the speaker changes.':
         '自動字幕が話者の切り替わりに付ける「>>」を消します。',
     'Thanks': 'ありがとう',
+    # Alert button; 閉じる reads naturally in Japanese UI (1.10.7).
+    'OK': '閉じる',
     'App Icon': 'アプリアイコン',
     "YouTube's Premium app icons.": 'YouTube Premiumのアプリアイコンです。',
     'Smoother scrolling on ProMotion screens.':
@@ -96,6 +98,7 @@ EXTRA_BUNDLE_FIXES = {
             ('Gonerinoの開発を支援', 'ブロックフィルターの開発を支援'),
             ('フィルタリング、ブロックリスト、読み込み／書き出し、サポートの管理',
              'フィルタリング、ブロックリスト、読み込み／書き出しの管理'),
+            ('Block Filter', 'ブロックフィルター'),
         ],
         '*': [
             ('Gonerino', 'Block Filter'),
@@ -107,30 +110,38 @@ EXTRA_BUNDLE_FIXES = {
             ('GitHub上のYTABConfigメガスレッドを開きます。各フラグの有効/無効の効果について共有および議論できます。',
              'GitHub上のA/Bテスト設定ページを開きます。各フラグの有効/無効の効果について共有および議論できます。'),
             ('A/B設定を表示するには有効にします', 'A/Bテスト設定を表示するには有効にします'),
+            ('A/B settings', 'A/Bテスト設定'),
         ],
         '*': [
             ('YTABConfig', 'A/B settings'),
         ],
         'blank_keys': [],
     },
-    'YTWKS.bundle': {'ja': [], '*': [('YTweaks', 'Extra Tweaks')], 'blank_keys': []},
+    'YTWKS.bundle': {
+        'ja': [('Extra Tweaks', '追加機能'), ('YTweaks', '追加調整')],
+        '*': [('YTweaks', 'Extra Tweaks')], 'blank_keys': []},
     'DontEatMyContent.bundle': {
-        'ja': [], '*': [('DontEatMyContent', 'Content Keeper')], 'blank_keys': []},
+        'ja': [('Content Keeper', 'コンテンツ保持')],
+        '*': [('DontEatMyContent', 'Content Keeper')], 'blank_keys': []},
     'YouGroupSettings.bundle': {'ja': [], '*': [], 'blank_keys': []},
     'YTVideoOverlay.bundle': {
-        'ja': [('動画のオーバーレイ', '動画オーバーレイ')],
+        'ja': [('動画のオーバーレイ', '動画オーバーレイ'),
+               ('Video Overlay', '動画オーバーレイ')],
         '*': [('YTVideoOverlay', 'Video Overlay')],
         'blank_keys': [],
     },
     'YTUHD.bundle': {
         'ja': [('ボタンはYTVideoOverlay tweakで設定できます。',
-                'ボタンは動画オーバーレイ設定で設定できます。')],
+                'ボタンは動画オーバーレイ設定で設定できます。'),
+               # Current display name is 高画質解放 (add-on mapping);
+               # keep it rather than the generic 高画質設定.
+               ('UHD Unlock', '高画質解放')],
         '*': [('YTVideoOverlay tweak', 'Video Overlay settings'),
               ('YTUHD', 'UHD Unlock')],
         'blank_keys': [],
     },
     'YouMute.bundle': {
-        'ja': [],
+        'ja': [('Mute Button', 'ミュートボタン')],
         '*': [('YouMute', 'Mute Button')],
         'blank_keys': [],
     },
@@ -416,7 +427,11 @@ def main():
             continue
         hits = [k for k, v in table.items() if isinstance(v, str) and
                 any(x in v for x in ('Gonerino', 'YTABConfig', 'YTweaks',
-                                      'DontEatMyContent', 'YTKACE', 'itzzace'))]
+                                      'DontEatMyContent', 'YTKACE', 'itzzace',
+                                      'Block Filter', 'A/B settings',
+                                      'Content Keeper', 'Video Overlay',
+                                      'UHD Unlock', 'Mute Button',
+                                      'Extra Tweaks'))]
         if hits:
             extra_ja_residual[bundle] = hits
     report = {
@@ -466,6 +481,17 @@ def main():
         'addon_all_settings_export': b'__YouTubeProSettingsVersion' in addon
                          and b'persistentDomainNames' in addon
                          and b'initWithSuiteName:' in addon,
+        # 1.10.7: plist export/import limited to allow-listed domains
+        # and tweak keys, secret filtering recursive; English tweak
+        # display names mapped to Japanese in the add-on.
+        'addon_plist_safety': b'com.google.ios.youtube' in addon
+                         and b'ytkace' in addon and b'gonerino' in addon
+                         and b'audiofolder' in addon
+                         and b'Block Filter' in addon
+                         and 'ブロックフィルター'.encode() in addon
+                         and '高画質解放'.encode() in addon
+                         and '追加機能'.encode() in addon
+                         and '閉じる'.encode() in addon,
         'maxtube_extras_present': all(
             APP + 'Frameworks/' + n in names for n in
             ('YTVideoOverlay.dylib', 'YTUHD.dylib', 'YouMute.dylib',
