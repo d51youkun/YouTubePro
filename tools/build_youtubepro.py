@@ -49,6 +49,20 @@ JA_FIXES = {
         'ProMotion画面でスクロールが滑らかになります。',
     'Return YouTube Dislike': '低評価数の復活',
     'Liquid Glass': 'リキッドグラス',
+    # 1.10.6 translation audit: unify Liquid Glass wording with the
+    # 'Liquid Glass' entry above (was left in English in these rows).
+    'Liquid Glass Tab Bar': 'リキッドグラスのタブバー',
+    'Needs the Liquid Glass tab bar.': 'リキッドグラスのタブバーが必要です。',
+    'OLED mode, tabs and Liquid Glass.': 'OLED モード、タブ、リキッドグラス。',
+    # 'Thanks' is translated ありがとう above; match it here.
+    'Remove Thanks': '「ありがとう」を非表示',
+    # Other Remove rows use 非表示, not 削除.
+    'Remove Lens': '「Lens」を非表示',
+    'Hide the Lens button that shows when you pause a Short.':
+        'ショートを一時停止したときに表示される「Lens」ボタンを非表示にします。',
+    # Match 'HLS Streams' -> 'HLS ストリーム'.
+    'Above 2x may skip in HLS Streams mode.':
+        'HLS ストリームモードでは2倍を超えると飛ぶことがあります。',
     ' artwork': ' アートワーク',
     ' thumb': ' サムネイル',
     ' thumbnail': ' サムネイル',
@@ -176,8 +190,15 @@ def patch_localizable(data, lang):
     seen = {unescape(k) for k, _ in pairs}
     changed = 0
     out = []
+    emitted = set()
     for k, v in pairs:
         key, val = unescape(k), unescape(v)
+        # Upstream ships a few identical duplicate keys (8 in 1.3.2);
+        # keep the first occurrence only (1.10.6 audit).
+        if key in emitted:
+            changed += 1
+            continue
+        emitted.add(key)
         nv = val.replace('YTKACE', 'YouTubePro').replace('itzzace', '夏村洋平')
         if lang == 'ja' and key in JA_FIXES:
             nv = JA_FIXES[key]
@@ -332,10 +353,17 @@ def main():
                 info['CFBundleDisplayName'] = 'YouTubeProで開く'
                 data = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
             elif n == APP + 'PlugIns/OpenInYTKACE.appex/_locales/en/messages.json':
+                # Only locale shipped; localize the visible name and
+                # description too (was 'Open in YouTubePro' in English).
                 msg = json.loads(data)
-                for v in msg.values():
+                ja_messages = {
+                    'extension_name': 'YouTubeProで開く',
+                    'extension_description': 'YouTubeのリンクをアプリで開きます。',
+                }
+                for key, v in msg.items():
                     if isinstance(v, dict) and 'message' in v:
-                        v['message'] = v['message'].replace('YTKACE', 'YouTubePro')
+                        v['message'] = ja_messages.get(
+                            key, v['message'].replace('YTKACE', 'YouTubePro'))
                 data = json.dumps(msg, ensure_ascii=False, indent=4).encode()
             elif n == APP + 'PlugIns/OpenInYTKACE.appex/popup.html':
                 data = data.replace(b'YouTube links open in the app.',
@@ -367,8 +395,11 @@ def main():
     dylibs = sorted(n.split('/')[-1] for n in names
                     if n.startswith(APP + 'Frameworks/') and n.endswith('.dylib')
                     and n.count('/') == 3)
-    ja = dict((unescape(k), unescape(v)) for k, v in
-              parse_strings(z.read(APP + 'YTKACE.bundle/ja.lproj/Localizable.strings')))
+    ja_pairs = parse_strings(z.read(APP + 'YTKACE.bundle/ja.lproj/Localizable.strings'))
+    from collections import Counter
+    ja_dup_keys = sorted(k for k, c in Counter(
+        unescape(k) for k, _ in ja_pairs).items() if c > 1)
+    ja = dict((unescape(k), unescape(v)) for k, v in ja_pairs)
     en = dict((unescape(k), unescape(v)) for k, v in
               parse_strings(z.read(APP + 'YTKACE.bundle/en.lproj/Localizable.strings')))
     brand_ja = [k for k, v in ja.items() if 'YTKACE' in v or 'itzzace' in v]
@@ -399,6 +430,7 @@ def main():
         'framework_dylibs': dylibs,
         'localizable_changed': loc_changed,
         'ja_keys': len(ja), 'en_keys': len(en),
+        'ja_duplicate_keys': ja_dup_keys,
         'missing_ja': missing_ja,
         'ja_en_identical': same,
         'brand_residual_ja_values': brand_ja,
