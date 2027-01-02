@@ -1,5 +1,9 @@
 // YouTubePro add-on dylib (Japanese edition).
-// - Settings plist export/import buttons (YouTubePro.plist, old names readable)
+// - Settings plist export/import buttons (YouTubePro.plist, old names
+//   readable). 1.10.7: export/import limited to YouTubePro/tweak
+//   domains and tweak keys only (never the container host's or other
+//   apps' domains), and secret-key filtering is recursive so nested
+//   dictionaries/arrays cannot smuggle tokens etc. through.
 // - Hides developer/credits/donate UI rows and the ABOUT section
 // - Replaces visible upstream brand text with YouTubePro
 // - Japanese display names for the bundled extra tweaks
@@ -135,6 +139,13 @@ static const char *kExactJa[][2] = {
     {"YTVideoOverlay", "動画オーバーレイ"},
     {"YouMute", "ミュートボタン"},
     {"YTGIFBar", "GIFバー"},
+    {"Block Filter", "ブロックフィルター"},
+    {"A/B settings", "A/Bテスト設定"},
+    {"Content Keeper", "コンテンツ保持"},
+    {"Video Overlay", "動画オーバーレイ"},
+    {"UHD Unlock", "高画質解放"},
+    {"Mute Button", "ミュートボタン"},
+    {"Extra Tweaks", "追加機能"},
     {"Enable YTGIFBar", "GIFバーを有効にする"},
     {"Scrubber Size", "つまみの大きさ"},
     {"No image selected", "画像が選択されていません"},
@@ -152,6 +163,13 @@ static const char *kReplace[][2] = {
     {"YTVideoOverlay tweak", "動画オーバーレイ設定"},
     {"YTVideoOverlay", "動画オーバーレイ"},
     {"YTGIFBar", "GIFバー"},
+    {"Block Filter", "ブロックフィルター"},
+    {"A/B settings", "A/Bテスト設定"},
+    {"Content Keeper", "コンテンツ保持"},
+    {"Video Overlay", "動画オーバーレイ"},
+    {"UHD Unlock", "高画質解放"},
+    {"Mute Button", "ミュートボタン"},
+    {"Extra Tweaks", "追加機能"},
     {"YTUHD", "高画質解放"},
     {"YouMute", "ミュートボタン"},
     {NULL, NULL}
@@ -286,20 +304,26 @@ static void showAlert(const char *msg) {
     if (!gVC) return;
     id alert = MSG3(CLS("UIAlertController"), "alertControllerWithTitle:message:preferredStyle:",
                     STR("YouTubePro"), STR(msg), (id)(NSInteger)1);
-    id ok = MSG3(CLS("UIAlertAction"), "actionWithTitle:style:handler:", STR("OK"), (id)(NSInteger)0, NULL);
+    id ok = MSG3(CLS("UIAlertAction"), "actionWithTitle:style:handler:", STR("閉じる"), (id)(NSInteger)0, NULL);
     MSG1(alert, "addAction:", ok);
     MSG3(gVC, "presentViewController:animated:completion:", alert, (id)(NSInteger)YES, NULL);
 }
 static id defaults(void) { return MSG0(CLS("NSUserDefaults"), "standardUserDefaults"); }
 
-// All-settings export (1.10.0): every persistent defaults domain (the
-// app domain plus any suite domains the bundled tweaks use), merged
-// into one flat "settings" dictionary, with the per-domain breakdown
-// kept under "domains" so import can restore each domain exactly.
-// The previous export read only persistentDomainForName:bundleIdentifier,
-// which is empty inside a container host, so it exported almost
-// nothing. Secret-looking keys (tokens, cookies, passwords, sessions)
-// and system global-domain keys are never exported.
+// All-settings export (1.10.0), hardened in 1.10.7 after review:
+// the 1.10.0 version enumerated EVERY persistent defaults domain and
+// restored any domain name found in an imported file into its own
+// suite, so inside a container host (AppNext) the host's own settings
+// -- or another guest app's -- could be exported and overwritten.
+// Secret-key filtering also only looked at top-level keys, so a
+// nested dictionary/array could carry tokens through untouched.
+// Now: domains are allow-listed to the YouTube app domain and
+// tweak-named suites, keys are limited to tweak-looking keys (all
+// bundled tweaks store settings in the standard defaults, verified
+// against the 1.10.6 dylibs), and sanitizing recurses into nested
+// dictionaries and arrays on both export and import. Old flat-format
+// plists (incl. old names) still import through the flat path, with
+// the same key/domain limits applied.
 static BOOL isSecretKey(id key) {
     id lower = MSG0(key, "lowercaseString");
     const char *t = CSTR(lower);
@@ -308,13 +332,74 @@ static BOOL isSecretKey(id key) {
         "session", "auth", "apikey", "api_key", "privatekey", NULL
     };
     for (int i = 0; bad[i]; i++) if (strstr(t, bad[i])) return YES;
-    // Audio save folder bookmark/name are device-specific (1.10.3):
-    // never export or import them, so a plist from another device
-    // cannot break this device's folder access.
+    // Audio save folder bookmark/name/path are device-specific
+    // (1.10.3): never export or import them, so a plist from another
+    // device cannot break this device's folder access.
     if (strstr(t, "audiofolder")) return YES;
     if (strncmp(t, "apple", 5) == 0) return YES;
     if (strncmp(t, "ns", 2) == 0 && strstr(t, "domain")) return YES;
     return NO;
+}
+// Keys the bundled tweaks actually use (from the 1.10.6 dylibs and
+// this add-on's seeds). Anything else in the standard defaults --
+// the host app's or YouTube's own keys -- is not ours to move.
+static BOOL isTweakKey(id key) {
+    const char *t = CSTR(key);
+    static const char *marks[] = {
+        "YTKACE", "YTP.", "YT", "You", "Gonerino", "DEMC",
+        "fixCasting", "ytgifbar", "lowContrast", "fakeBrightness",
+        "hideAISummaries", "virtualBezel", NULL
+    };
+    for (int i = 0; marks[i]; i++) if (strstr(t, marks[i])) return YES;
+    return NO;
+}
+// Domains we may read from / write to: the YouTube app domain plus
+// suites named after the bundled tweaks. The container host's domain
+// and every other app's domain are refused in both directions.
+static BOOL isAllowedDomain(id name) {
+    if (!name || !isKind(name, "NSString")) return NO;
+    if (strcmp(CSTR(name), "com.google.ios.youtube") == 0) return YES;
+    id lower = MSG0(name, "lowercaseString");
+    const char *t = CSTR(lower);
+    static const char *marks[] = {
+        "ytkace", "youtubepro", "ytabc", "ytweaks", "gonerino",
+        "donteatmycontent", "ytvideooverlay", "ytuhd", "youmute",
+        "ytgifbar", "yougroupsettings", NULL
+    };
+    for (int i = 0; marks[i]; i++) if (strstr(t, marks[i])) return YES;
+    return NO;
+}
+// Deep-copy a plist value dropping secret-looking keys at every
+// nesting level. Non-plist values and overly deep nesting are
+// dropped (NULL) rather than passed through.
+static id sanitizedValue(id v, int depth) {
+    if (!v || depth > 8) return NULL;
+    if (isKind(v, "NSDictionary")) {
+        id out = MSG0(CLS("NSMutableDictionary"), "dictionary");
+        id keys = MSG0(v, "allKeys");
+        NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(keys, S("count"));
+        for (NSUInteger i = 0; i < count; i++) {
+            id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(keys, S("objectAtIndex:"), i);
+            if (!isKind(k, "NSString") || isSecretKey(k)) continue;
+            id sv = sanitizedValue(MSG1(v, "objectForKey:", k), depth + 1);
+            if (sv) MSG2(out, "setObject:forKey:", sv, k);
+        }
+        return out;
+    }
+    if (isKind(v, "NSArray")) {
+        id out = MSG0(CLS("NSMutableArray"), "array");
+        NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(v, S("count"));
+        for (NSUInteger i = 0; i < count; i++) {
+            id item = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(v, S("objectAtIndex:"), i);
+            id sv = sanitizedValue(item, depth + 1);
+            if (sv) MSG1(out, "addObject:", sv);
+        }
+        return out;
+    }
+    if (isKind(v, "NSString") || isKind(v, "NSNumber") ||
+        isKind(v, "NSData") || isKind(v, "NSDate"))
+        return v;
+    return NULL;
 }
 static id filteredSettings(id source) {
     id out = MSG0(CLS("NSMutableDictionary"), "dictionary");
@@ -323,8 +408,8 @@ static id filteredSettings(id source) {
     NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(keys, S("count"));
     for (NSUInteger i = 0; i < count; i++) {
         id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(keys, S("objectAtIndex:"), i);
-        if (!isKind(k, "NSString") || isSecretKey(k)) continue;
-        id v = MSG1(source, "objectForKey:", k);
+        if (!isKind(k, "NSString") || isSecretKey(k) || !isTweakKey(k)) continue;
+        id v = sanitizedValue(MSG1(source, "objectForKey:", k), 0);
         if (v) MSG2(out, "setObject:forKey:", v, k);
     }
     return out;
@@ -333,9 +418,8 @@ static id allSettingsExport(void) {
     id d = defaults();
     id domains = MSG0(CLS("NSMutableDictionary"), "dictionary");
     id flat = MSG0(CLS("NSMutableDictionary"), "dictionary");
-    // Enumerate persistent domains when the runtime offers it; always
-    // include the app domain and dictionaryRepresentation as a base so
-    // tweak keys stored in the standard defaults are never missed.
+    // Only allow-listed domains (YouTube app domain + tweak suites);
+    // the container host's and other apps' domains are never read.
     id names = NULL;
     if (responds(d, "persistentDomainNames"))
         names = MSG0(d, "persistentDomainNames");
@@ -343,31 +427,22 @@ static id allSettingsExport(void) {
         NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(names, S("count"));
         for (NSUInteger i = 0; i < count; i++) {
             id name = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(names, S("objectAtIndex:"), i);
-            if (!isKind(name, "NSString")) continue;
+            if (!isAllowedDomain(name)) continue;
             id dom = filteredSettings(MSG1(d, "persistentDomainForName:", name));
             if (((NSUInteger (*)(id, SEL))objc_msgSend)(dom, S("count")) == 0) continue;
             MSG2(domains, "setObject:forKey:", dom, name);
             MSG1(flat, "addEntriesFromDictionary:", dom);
         }
     }
+    // Tweak settings live in the standard defaults (whose persistent
+    // domain is the host's inside a container), so also take the
+    // tweak-looking keys from dictionaryRepresentation. Host/YouTube
+    // keys and registration/global values stay behind.
     id merged = filteredSettings(MSG0(d, "dictionaryRepresentation"));
-    // dictionaryRepresentation also carries registration/global values;
-    // keep only keys that look like tweak/app settings or that a domain
-    // already provided, to avoid exporting system state.
-    id keys = MSG0(merged, "allKeys");
-    NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(keys, S("count"));
-    for (NSUInteger i = 0; i < count; i++) {
-        id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(keys, S("objectAtIndex:"), i);
-        const char *t = CSTR(k);
-        if (strstr(t, "YTKACE") || strstr(t, "YTP.") || strstr(t, "YT") ||
-            strstr(t, "You") || strstr(t, "Gonerino") || strstr(t, "DEMC") ||
-            strstr(t, "fixCasting") || strstr(t, "Enabled") ||
-            strstr(t, "ytgifbar") || strstr(t, "lowContrast"))
-            MSG2(flat, "setObject:forKey:", MSG1(merged, "objectForKey:", k), k);
-    }
+    MSG1(flat, "addEntriesFromDictionary:", merged);
     id out = MSG0(CLS("NSMutableDictionary"), "dictionary");
     MSG2(out, "setObject:forKey:",
-         ((id (*)(id, SEL, NSInteger))objc_msgSend)(CLS("NSNumber"), S("numberWithInteger:"), (NSInteger)2),
+         ((id (*)(id, SEL, NSInteger))objc_msgSend)(CLS("NSNumber"), S("numberWithInteger:"), (NSInteger)3),
          STR("__YouTubeProSettingsVersion"));
     MSG2(out, "setObject:forKey:", flat, STR("settings"));
     MSG2(out, "setObject:forKey:", domains, STR("domains"));
@@ -421,10 +496,13 @@ static void didPick(id self, SEL _cmd, id picker, id urls) {
         return;
     }
     id d = defaults();
-    // New format: restore each persistent domain into its own suite,
-    // then the merged flat settings into the standard defaults.
-    // Old format (flat dictionary, incl. old-name plists) falls through
-    // to the flat path below. Secret-looking keys are never imported.
+    // New format: restore each allow-listed domain into its own
+    // suite, then the merged flat settings into the standard
+    // defaults. Domains outside the allow-list (container host,
+    // other apps) are skipped entirely -- never redirected into the
+    // standard defaults. Old format (flat dictionary, incl. old-name
+    // plists) falls through to the flat path below, with the same
+    // tweak-key and recursive secret filtering applied.
     id domains = MSG1(dict, "objectForKey:", STR("domains"));
     if (domains && isKind(domains, "NSDictionary")) {
         id names = MSG0(domains, "allKeys");
@@ -432,10 +510,11 @@ static void didPick(id self, SEL _cmd, id picker, id urls) {
         for (NSUInteger i = 0; i < dc; i++) {
             id name = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(names, S("objectAtIndex:"), i);
             id dom = MSG1(domains, "objectForKey:", name);
-            if (!isKind(name, "NSString") || !isKind(dom, "NSDictionary")) continue;
+            if (!isAllowedDomain(name) || !isKind(dom, "NSDictionary")) continue;
             id suite = ((id (*)(id, SEL, id))objc_msgSend)(
                 MSG0(CLS("NSUserDefaults"), "alloc"), S("initWithSuiteName:"), name);
-            id target = suite ? suite : d;
+            if (!suite) continue;
+            id target = suite;
             id clean = filteredSettings(dom);
             id ks = MSG0(clean, "allKeys");
             NSUInteger kc = ((NSUInteger (*)(id, SEL))objc_msgSend)(ks, S("count"));
@@ -899,7 +978,7 @@ static void showAlertString(id msgStr) {
                     "alertControllerWithTitle:message:preferredStyle:",
                     STR("YouTubePro"), msgStr, (id)(NSInteger)1);
     id ok = MSG3(CLS("UIAlertAction"), "actionWithTitle:style:handler:",
-                 STR("OK"), (id)(NSInteger)0, NULL);
+                 STR("閉じる"), (id)(NSInteger)0, NULL);
     MSG1(alert, "addAction:", ok);
     MSG3(vc, "presentViewController:animated:completion:",
          alert, (id)(NSInteger)YES, NULL);
