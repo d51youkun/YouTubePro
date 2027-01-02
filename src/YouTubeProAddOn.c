@@ -318,7 +318,9 @@ static id defaults(void) { return MSG0(CLS("NSUserDefaults"), "standardUserDefau
 // Secret-key filtering also only looked at top-level keys, so a
 // nested dictionary/array could carry tokens through untouched.
 // Now: domains are allow-listed to the YouTube app domain and
-// tweak-named suites, keys are limited to tweak-looking keys (all
+// tweak-named suites, keys are limited to tweak-looking keys --
+// ALL tweak settings, not a hand-picked subset (the export stays
+// "all settings" as requested) -- (all
 // bundled tweaks store settings in the standard defaults, verified
 // against the 1.10.6 dylibs), and sanitizing recurses into nested
 // dictionaries and arrays on both export and import. Old flat-format
@@ -503,6 +505,7 @@ static void didPick(id self, SEL _cmd, id picker, id urls) {
     // standard defaults. Old format (flat dictionary, incl. old-name
     // plists) falls through to the flat path below, with the same
     // tweak-key and recursive secret filtering applied.
+    NSUInteger imported = 0;
     id domains = MSG1(dict, "objectForKey:", STR("domains"));
     if (domains && isKind(domains, "NSDictionary")) {
         id names = MSG0(domains, "allKeys");
@@ -521,6 +524,7 @@ static void didPick(id self, SEL _cmd, id picker, id urls) {
             for (NSUInteger j = 0; j < kc; j++) {
                 id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(ks, S("objectAtIndex:"), j);
                 MSG2(target, "setObject:forKey:", MSG1(clean, "objectForKey:", k), k);
+                imported++;
             }
             MSG0(target, "synchronize");
         }
@@ -534,9 +538,13 @@ static void didPick(id self, SEL _cmd, id picker, id urls) {
         id k = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(keys, S("objectAtIndex:"), i);
         if (strcmp(CSTR(k), "__YouTubeProSettingsVersion") == 0) continue;
         MSG2(d, "setObject:forKey:", MSG1(clean, "objectForKey:", k), k);
+        imported++;
     }
     MSG0(d, "synchronize");
-    showAlert("設定を読み込みました。再起動で反映されます。");
+    if (imported == 0)
+        showAlert("読み込める設定がありませんでした。");
+    else
+        showAlert("設定を読み込みました。再起動で反映されます。");
 }
 
 // ---------- swizzle helpers ----------
